@@ -1108,8 +1108,7 @@
       "exportSuccessTitle": "Exportado com sucesso",
       "exportSuccessMessage": "“{name}” foi exportado com sucesso!",
       "fileRemovedOnDisk": "“{name}” foi removido no disco.",
-      "fileChangedOnDisk": "“{name}” foi alterado no disco. Deseja recarregar?",
-      "fileRenamedOnDisk": "“{old}” foi renomeado para “{new}” no disco."
+      "fileChangedOnDisk": "“{name}” foi alterado no disco. Deseja recarregar?"
     }
   },
   "spellchecker": {

@@ -1113,8 +1113,7 @@
       "exportSuccessTitle": "Exported successfully",
       "exportSuccessMessage": "Exported \"{name}\" successfully!",
       "fileRemovedOnDisk": "\"{name}\" has been removed on disk.",
-      "fileChangedOnDisk": "\"{name}\" has been changed on disk. Do you want to reload it?",
-      "fileRenamedOnDisk": "\"{old}\" has been renamed to \"{new}\" on disk."
+      "fileChangedOnDisk": "\"{name}\" has been changed on disk. Do you want to reload it?"
     }
   },
   "spellchecker": {

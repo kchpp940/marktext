@@ -1108,8 +1108,7 @@
       "exportSuccessTitle": "エクスポートに成功",
       "exportSuccessMessage": "「{name}」を正常にエクスポートしました！",
       "fileRemovedOnDisk": "「{name}」はディスク上で削除されました。",
-      "fileChangedOnDisk": "「{name}」はディスク上で変更されました。再読み込みしますか？",
-      "fileRenamedOnDisk": "「{old}」はディスク上で「{new}」に名前が変更されました。"
+      "fileChangedOnDisk": "「{name}」はディスク上で変更されました。再読み込みしますか？"
     }
   },
   "spellchecker": {
