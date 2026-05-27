@@ -24,6 +24,44 @@ export interface KeybindingRegistryState {
   errors: KeybindingValidationError[]
 }
 
+export interface CommandAvailability {
+  isAvailable: boolean
+  reason?: string
+}
+
+export interface CommandMetadata {
+  id: string
+  name: string
+  description?: string
+  category?: string
+  menuPath?: string[]
+  icon?: string
+  tags?: string[]
+  accelerator?: string
+  isAvailable: boolean
+  disabledReason?: string
+  lastUsed?: number
+  usageCount: number
+}
+
+export interface CommandSearchResult {
+  metadata: CommandMetadata
+  score: number
+  matchFields: string[]
+}
+
+export interface CommandDefinition {
+  id: string
+  name: string
+  description?: string
+  category?: string
+  menuPath?: string[]
+  icon?: string
+  tags?: string[]
+  isAvailable?: () => CommandAvailability
+  execute?: (...args: unknown[]) => unknown
+}
+
 const VALID_MODIFIERS = new Set([
   'Cmd', 'Command', 'CmdOrCtrl', 'CommandOrControl',
   'Ctrl', 'Control',
@@ -35,7 +73,7 @@ const VALID_MODIFIERS = new Set([
 const VALID_KEYS = new Set([
   '0', '1', '2', '3', '4', '5', '6', '7', '8', '9',
   'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M',
-  'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z',
+  'N', 'O', 'P', 'Q', 'R', 'R', 'S', 'T', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z',
   'F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10', 'F11', 'F12',
   'Plus', '-', '=', '[', ']', '\\', ';', "'", ',', '.', '/', '`',
   'Tab', 'Capslock', 'Space', 'Backspace', 'Delete', 'Enter', 'Return',
@@ -103,6 +141,10 @@ const normalizeKey = (key: string): string => {
   return key
 }
 
+const RECENT_COMMANDS_LIMIT = 50
+const USAGE_WEIGHT = 0.3
+const RECENCY_WEIGHT = 0.7
+
 export class KeybindingRegistry extends EventEmitter {
   private _platform: Platform
   private _defaultKeybindings: Map<string, string>
@@ -110,6 +152,9 @@ export class KeybindingRegistry extends EventEmitter {
   private _resolvedKeybindings: Map<string, string>
   private _errors: KeybindingValidationError[]
   private _acceleratorToCommand: Map<string, string>
+
+  private _commandDefinitions: Map<string, CommandDefinition>
+  private _usageStats: Map<string, { count: number; lastUsed: number }>
 
   constructor(platform: Platform = process.platform as Platform) {
     super()
@@ -119,6 +164,8 @@ export class KeybindingRegistry extends EventEmitter {
     this._resolvedKeybindings = new Map()
     this._acceleratorToCommand = new Map()
     this._errors = []
+    this._commandDefinitions = new Map()
+    this._usageStats = new Map()
   }
 
   get platform(): Platform {
@@ -139,6 +186,31 @@ export class KeybindingRegistry extends EventEmitter {
 
   get errors(): ReadonlyArray<KeybindingValidationError> {
     return this._errors
+  }
+
+  registerCommand(definition: CommandDefinition): void {
+    if (this._commandDefinitions.has(definition.id)) {
+      throw new Error(`Command with id "${definition.id}" is already registered.`)
+    }
+    this._commandDefinitions.set(definition.id, definition)
+    this.emit('command-registered', definition.id)
+  }
+
+  unregisterCommand(commandId: string): void {
+    this._commandDefinitions.delete(commandId)
+    this._usageStats.delete(commandId)
+  }
+
+  hasCommand(commandId: string): boolean {
+    return this._commandDefinitions.has(commandId)
+  }
+
+  getCommandDefinition(commandId: string): CommandDefinition | undefined {
+    return this._commandDefinitions.get(commandId)
+  }
+
+  getAllCommandDefinitions(): CommandDefinition[] {
+    return Array.from(this._commandDefinitions.values())
   }
 
   setDefaultKeybindings(bindings: Map<string, string> | Iterable<[string, string]>): void {
@@ -176,6 +248,95 @@ export class KeybindingRegistry extends EventEmitter {
       })
     }
     return entries
+  }
+
+  getCommandMetadata(commandId: string): CommandMetadata | undefined {
+    const definition = this._commandDefinitions.get(commandId)
+    if (!definition) return undefined
+
+    const availability = definition.isAvailable ? definition.isAvailable() : { isAvailable: true }
+    const stats = this._usageStats.get(commandId)
+    const accelerator = this._resolvedKeybindings.get(commandId)
+
+    return {
+      id: definition.id,
+      name: definition.name,
+      description: definition.description,
+      category: definition.category,
+      menuPath: definition.menuPath,
+      icon: definition.icon,
+      tags: definition.tags,
+      accelerator: accelerator && accelerator.length > 0 ? accelerator : undefined,
+      isAvailable: availability.isAvailable,
+      disabledReason: availability.reason,
+      lastUsed: stats?.lastUsed,
+      usageCount: stats?.count || 0
+    }
+  }
+
+  getAllCommandMetadata(): CommandMetadata[] {
+    return Array.from(this._commandDefinitions.keys())
+      .map(id => this.getCommandMetadata(id))
+      .filter((m): m is CommandMetadata => m !== undefined)
+  }
+
+  async executeCommand(commandId: string, ...args: unknown[]): Promise<unknown> {
+    const definition = this._commandDefinitions.get(commandId)
+    if (!definition) {
+      throw new Error(`Command with id "${commandId}" not found.`)
+    }
+
+    const availability = definition.isAvailable ? definition.isAvailable() : { isAvailable: true }
+    if (!availability.isAvailable) {
+      throw new Error(availability.reason || `Command "${definition.name}" is not available.`)
+    }
+
+    this._updateUsageStats(commandId)
+
+    this.emit('command-executing', commandId)
+    try {
+      const result = definition.execute ? await definition.execute(...args) : undefined
+      this.emit('command-executed', commandId, result)
+      return result
+    } catch (error) {
+      this.emit('command-error', commandId, error)
+      throw error
+    }
+  }
+
+  checkCommandAvailability(commandId: string): CommandAvailability {
+    const definition = this._commandDefinitions.get(commandId)
+    if (!definition) {
+      return { isAvailable: false, reason: 'Command not found' }
+    }
+    return definition.isAvailable ? definition.isAvailable() : { isAvailable: true }
+  }
+
+  searchCommands(query: string, limit: number = 50): CommandSearchResult[] {
+    const normalizedQuery = query.toLowerCase().trim()
+    if (!normalizedQuery) {
+      return this._getRecentCommands(limit)
+    }
+
+    const results: CommandSearchResult[] = []
+
+    for (const commandId of this._commandDefinitions.keys()) {
+      const metadata = this.getCommandMetadata(commandId)
+      if (!metadata) continue
+
+      const { score, matchFields } = this._calculateMatchScore(metadata, normalizedQuery)
+      if (score > 0) {
+        const finalScore = score * (1 + this._getUsageBoost(commandId))
+        results.push({ metadata, score: finalScore, matchFields })
+      }
+    }
+
+    results.sort((a, b) => b.score - a.score)
+    return results.slice(0, limit)
+  }
+
+  getRecentCommands(limit: number = 20): CommandSearchResult[] {
+    return this._getRecentCommands(limit)
   }
 
   validateAccelerator(accelerator: string, excludeCommandId?: string): KeybindingValidationError | null {
@@ -339,6 +500,107 @@ export class KeybindingRegistry extends EventEmitter {
     }
 
     return this._errors.filter(e => e.type === 'invalid_format' || e.type === 'invalid_combination').length === 0
+  }
+
+  private _updateUsageStats(commandId: string): void {
+    const existing = this._usageStats.get(commandId)
+    const now = Date.now()
+
+    if (existing) {
+      existing.count += 1
+      existing.lastUsed = now
+    } else {
+      this._usageStats.set(commandId, { count: 1, lastUsed: now })
+    }
+
+    if (this._usageStats.size > RECENT_COMMANDS_LIMIT * 2) {
+      const sorted = Array.from(this._usageStats.entries())
+        .sort((a, b) => b[1].lastUsed - a[1].lastUsed)
+        .slice(0, RECENT_COMMANDS_LIMIT)
+      this._usageStats = new Map(sorted)
+    }
+  }
+
+  private _getUsageBoost(commandId: string): number {
+    const stats = this._usageStats.get(commandId)
+    if (!stats) return 0
+
+    const now = Date.now()
+    const hoursSinceLastUse = (now - stats.lastUsed) / (1000 * 60 * 60)
+    const recencyBoost = Math.max(0, 1 - hoursSinceLastUse / 24)
+    const usageBoost = Math.min(1, Math.log10(stats.count + 1))
+
+    return recencyBoost * RECENCY_WEIGHT + usageBoost * USAGE_WEIGHT
+  }
+
+  private _calculateMatchScore(
+    metadata: CommandMetadata,
+    query: string
+  ): { score: number; matchFields: string[] } {
+    let score = 0
+    const matchFields: string[] = []
+
+    if (metadata.name.toLowerCase().includes(query)) {
+      const exactMatch = metadata.name.toLowerCase() === query
+      score += exactMatch ? 100 : 50
+      matchFields.push('name')
+    }
+
+    if (metadata.id.toLowerCase().includes(query)) {
+      score += 30
+      matchFields.push('id')
+    }
+
+    if (metadata.description?.toLowerCase().includes(query)) {
+      score += 20
+      matchFields.push('description')
+    }
+
+    if (metadata.menuPath) {
+      const menuPathStr = metadata.menuPath.join(' > ').toLowerCase()
+      if (menuPathStr.includes(query)) {
+        score += 40
+        matchFields.push('menuPath')
+      }
+    }
+
+    if (metadata.accelerator?.toLowerCase().includes(query)) {
+      score += 35
+      matchFields.push('accelerator')
+    }
+
+    if (metadata.tags) {
+      for (const tag of metadata.tags) {
+        if (tag.toLowerCase().includes(query)) {
+          score += 25
+          matchFields.push('tags')
+          break
+        }
+      }
+    }
+
+    return { score, matchFields }
+  }
+
+  private _getRecentCommands(limit: number): CommandSearchResult[] {
+    const recent = Array.from(this._usageStats.entries())
+      .sort((a, b) => b[1].lastUsed - a[1].lastUsed)
+      .slice(0, limit)
+
+    const results: CommandSearchResult[] = []
+    for (const [commandId, stats] of recent) {
+      const metadata = this.getCommandMetadata(commandId)
+      if (metadata) {
+        const boost = this._getUsageBoost(commandId)
+        results.push({
+          metadata,
+          score: 50 + boost * 50,
+          matchFields: ['recent']
+        })
+      }
+    }
+
+    return results
   }
 }
 

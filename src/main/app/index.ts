@@ -1,5 +1,4 @@
 import path from 'path'
-import fs from 'fs'
 import fsPromises from 'fs/promises'
 import { exec } from 'child_process'
 import dayjs from 'dayjs'
@@ -14,16 +13,16 @@ import { normalizeMarkdownPath } from '../filesystem/markdown'
 import { registerKeyboardListeners } from '../keyboard'
 import { selectTheme } from '../menu/actions/theme'
 import { dockMenu } from '../menu/templates'
+import { MenuManager } from '../menu'
 import registerSpellcheckerListeners from '../spellchecker'
 import { watchers } from '../utils/imagePathAutoComplement'
 import { WindowType } from '../windows/base'
 import EditorWindow from '../windows/editor'
 import SettingWindow from '../windows/setting'
 import { setLanguage } from '../i18n'
-import { createSessionService, getSessionService, registerSessionIpc } from '../session'
-import type { SessionState, WindowSession } from 'common/session/types'
 import { getNativeThemeSource, isDarkApplicationTheme } from './nativeTheme'
 import type Accessor from './accessor'
+import { registerCommandPaletteIpc } from '../keyboard/commandPaletteIpc'
 
 interface CliArgs {
   _: string[]
@@ -43,7 +42,6 @@ class App {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   private _windowManager: any
   private _themeListenerRegistered: boolean
-  private _sessionServiceInitialized: boolean
 
   /**
    * @param accessor The application accessor for application instances.
@@ -63,8 +61,6 @@ class App {
     this._listenForIpcMain()
     // Initialize theme listener
     this._themeListenerRegistered = false
-    this._sessionServiceInitialized = false
-    this._initializeSessionService()
   }
 
   /**
@@ -124,25 +120,6 @@ class App {
       }
     })
 
-    app.on('will-quit', async () => {
-      try {
-        const service = getSessionService()
-        await service.flush()
-        service.dispose()
-      } catch (err) {
-        log.error('[Session] Failed to flush session on quit:', err)
-      }
-    })
-
-    app.on('quit', () => {
-      try {
-        const service = getSessionService()
-        service.dispose()
-      } catch {
-        // ignore
-      }
-    })
-
     app.on('activate', () => {
       // macOS only
       // On OS X it's common to re-create a window in the app when the
@@ -164,27 +141,6 @@ class App {
         return { action: 'deny' }
       })
     })
-  }
-
-  /**
-   * Initialize the shared workspace session service and register IPC.
-   */
-  private _initializeSessionService(): void {
-    if (this._sessionServiceInitialized) return
-    const userDataPath = app.getPath('userData')
-    createSessionService(userDataPath)
-    registerSessionIpc()
-
-    const service = getSessionService()
-    service.load().then((state: SessionState) => {
-      log.info(
-        `[SessionService] Loaded session with ${state.windows.length} windows and ${state.recentDocuments.length} recent documents.`
-      )
-    }).catch((err: unknown) => {
-      log.error('[SessionService] Initial load failed:', err)
-    })
-
-    this._sessionServiceInitialized = true
   }
 
   /**
@@ -320,6 +276,10 @@ class App {
 
     nativeTheme.themeSource = getNativeThemeSource({ followSystemTheme, theme })
 
+    const menuManager = new MenuManager(this._accessor.keybindings.registry)
+    ;(this._accessor as any).menu = menuManager
+    menuManager.refreshMenu()
+
     // Apply theme at startup if "Follow system theme" is enabled
     const isDarkTheme = isDarkApplicationTheme(theme)
     const systemIsDark = nativeTheme.shouldUseDarkColors
@@ -426,109 +386,24 @@ class App {
     }
 
     const createWindow = (): void => {
-      const session = getSessionService()
-
-      const isValidFile = (p: string | null): boolean => {
-        if (!p) return false
-        try {
-          return fs.existsSync(p)
-        } catch {
-          return false
-        }
-      }
-
-      const validateSessionWindows = (windows: WindowSession[]): { window: WindowSession; missingTabs: Array<{ tabId: string; pathname: string; reason: 'deleted' | 'moved'; hasDraft: boolean }> }[] => {
-        const out: { window: WindowSession; missingTabs: Array<{ tabId: string; pathname: string; reason: 'deleted' | 'moved'; hasDraft: boolean }> }[] = []
-        for (const w of windows) {
-          const missingTabs: Array<{ tabId: string; pathname: string; reason: 'deleted' | 'moved'; hasDraft: boolean }> = []
-          const validTabs = w.tabs.filter((t) => {
-            if (!t.pathname) return true
-            if (!isValidFile(t.pathname)) {
-              t.missingReason = t.missingReason ?? 'deleted'
-              missingTabs.push({
-                tabId: t.id,
-                pathname: t.pathname,
-                reason: t.missingReason,
-                hasDraft: !!t.draftContent
-              })
-              return t.draftContent !== null
-            }
-            return true
-          })
-          if (validTabs.length > 0 || (w.rootDirectory && isValidFile(w.rootDirectory))) {
-            out.push({
-              window: { ...w, tabs: validTabs },
-              missingTabs
-            })
-          }
-        }
-        return out
-      }
-
       if (isRestorePathway) {
-        const windowsToRestore = validateSessionWindows(session.getState().windows)
-        if (windowsToRestore.length === 0) {
-          const bufferStores = editorBufferStore.getAll()
-          const bufferStoreList = Object.values(bufferStores) as Array<{
-            id: string
-            filePath: string | null
-          }>
-          if (bufferStoreList.length === 0) {
-            this._createEditorWindow()
-            return
-          }
-          bufferStoreList.forEach((bufferStoreInfo) => {
-            this._createEditorWindow(null, [], [], {}, bufferStoreInfo)
-          })
+        // We will restore based off the previous buffer, one window per buffer store file
+        const bufferStores = editorBufferStore.getAll()
+        const bufferStoreList = Object.values(bufferStores) as Array<{
+          id: string
+          filePath: string | null
+        }>
+        if (bufferStoreList.length === 0) {
+          this._createEditorWindow()
           return
         }
 
-        for (const { window: winSession, missingTabs } of windowsToRestore) {
-          const missingPaths: string[] = []
-          const fileList: string[] = []
-          const drafts: { id: string; content: string }[] = []
-          for (const t of winSession.tabs) {
-            if (t.pathname) {
-              if (isValidFile(t.pathname)) {
-                fileList.push(t.pathname)
-              } else {
-                missingPaths.push(t.pathname)
-                if (t.draftContent) {
-                  drafts.push({ id: t.id, content: t.draftContent })
-                }
-              }
-            } else if (t.draftContent) {
-              drafts.push({ id: t.id, content: t.draftContent })
-            }
-          }
-
-          if (missingPaths.length > 0) {
-            const missing = missingPaths
-              .map((p) => `  • ${p}`)
-              .join('\n')
-            log.warn(`[Session] The following files were moved or deleted:\n${missing}`)
-          }
-
-          const bufferStoreInfo = drafts.length > 0
-            ? { id: winSession.id, filePath: null, drafts, activeTabId: winSession.activeTabId, missingTabs }
-            : { id: winSession.id, filePath: null, drafts: [], activeTabId: winSession.activeTabId, missingTabs }
-
-          this._createEditorWindow(winSession.rootDirectory, fileList, [], {
-            x: winSession.bounds?.x,
-            y: winSession.bounds?.y,
-            width: winSession.bounds?.width,
-            height: winSession.bounds?.height
-          }, bufferStoreInfo)
-
-          if (winSession.activeTabId) {
-            session.setActiveTab(winSession.id, winSession.activeTabId)
-          }
-        }
-
-        if (session.getState().activeWindowId) {
-          session.setActiveWindow(session.getState().activeWindowId!)
-        }
+        bufferStoreList.forEach((bufferStoreInfo) => {
+          // Read the buffer store file and pass the content
+          this._createEditorWindow(null, [], [], {}, bufferStoreInfo)
+        })
       } else if (_openFilesCache.length) {
+        // We should wipe the buffer store if not it will keep creating new windows whenever we open files via double click in the file manager
         editorBufferStore.clearBufferStoresWithAllSaved()
         this._openFilesToOpen()
       } else {
@@ -606,13 +481,7 @@ class App {
     fileList: string[] = [],
     markdownList: string[] = [],
     options: Partial<BrowserWindowConstructorOptions> = {},
-    bufferStoreInfo: {
-      id: string
-      filePath: string | null
-      drafts?: Array<{ id: string; content: string }>
-      activeTabId?: string | null
-      missingTabs?: Array<{ tabId: string; pathname: string; reason: 'deleted' | 'moved'; hasDraft: boolean }>
-    } | null = null
+    bufferStoreInfo: { id: string; filePath: string | null } | null = null
   ): EditorWindow {
     const editor = new EditorWindow(this._accessor)
     if (rootDirectory) {
@@ -623,60 +492,6 @@ class App {
     if (this._windowManager.windowCount === 1) {
       this._accessor.menu.setActiveWindow(editor.id)
     }
-
-    try {
-      const service = getSessionService()
-      const windowSession = service.addWindow(String(editor.id))
-      if (rootDirectory) {
-        service.setRootDirectory(String(editor.id), rootDirectory)
-      }
-      service.setActiveWindow(String(editor.id))
-
-      const missingTabs = bufferStoreInfo?.missingTabs
-      if (missingTabs && missingTabs.length > 0) {
-        const win = editor.win?.browserWindow as BrowserWindow | undefined
-        if (win) {
-          win.webContents.once('did-finish-load', () => {
-            try {
-              win.webContents.send('mt::session-startup-missing-tabs', String(editor.id), missingTabs)
-            } catch (err) {
-              log.error('[Session] Failed to send missing-tabs to renderer:', err)
-            }
-          })
-        }
-      }
-
-      const win = editor.win?.browserWindow as BrowserWindow | undefined
-      if (win) {
-        const updateBounds = (): void => {
-          if (win.isDestroyed()) return
-          if (win.isMaximized() || win.isFullScreen()) {
-            service.setWindowBounds(String(editor.id), null, true)
-          } else {
-            service.setWindowBounds(String(editor.id), win.getBounds(), false)
-          }
-        }
-        win.on('move', updateBounds)
-        win.on('resize', updateBounds)
-        win.on('maximize', updateBounds)
-        win.on('unmaximize', updateBounds)
-        win.on('focus', () => service.setActiveWindow(String(editor.id)))
-        win.once('closed', () => {
-          try {
-            service.removeWindow(String(editor.id))
-          } catch (err) {
-            log.error('[Session] Failed to remove window session:', err)
-          }
-        })
-      }
-
-      log.info(
-        `[Session] Registered editor window ${editor.id} with session id ${windowSession.id}`
-      )
-    } catch (err) {
-      log.error('[Session] Failed to register editor window:', err)
-    }
-
     return editor
   }
 
@@ -847,6 +662,7 @@ class App {
   private _listenForIpcMain(): void {
     registerKeyboardListeners()
     registerSpellcheckerListeners()
+    registerCommandPaletteIpc(this._accessor.keybindings.registry)
 
     // Handle language setting requests
     ipcMain.on('mt::get-current-language', (event) => {
@@ -903,10 +719,6 @@ class App {
           editor.openTab(filePath, {}, true)
         }
       }
-      try {
-        getSessionService().addRecentDocument(filePath as string)
-      } catch (_) {
-      }
     })
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     ipcMain.on('app-open-files-by-id', (windowId: any, fileList: any) => {
@@ -916,21 +728,15 @@ class App {
       } else {
         const editor = this._windowManager.get(windowId as number)
         if (editor) {
-          const paths = (fileList as string[])
-            .map((p) => normalizeMarkdownPath(p))
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            .filter((i: any) => i && !i.isDir)
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            .map((i: any) => i.path)
-          editor.openTabsFromPaths(paths)
+          editor.openTabsFromPaths(
+            (fileList as string[])
+              .map((p) => normalizeMarkdownPath(p))
+              // eslint-disable-next-line @typescript-eslint/no-explicit-any
+              .filter((i: any) => i && !i.isDir)
+              // eslint-disable-next-line @typescript-eslint/no-explicit-any
+              .map((i: any) => i.path)
+          )
         }
-      }
-      try {
-        const service = getSessionService()
-        for (const fp of fileList as string[]) {
-          service.addRecentDocument(fp)
-        }
-      } catch (_) {
       }
     })
 
@@ -956,10 +762,6 @@ class App {
           const editor = this._windowManager.get(windowId as number)
           if (editor) {
             editor.openFolder(pathname as string)
-            try {
-              getSessionService().setRootDirectory(String(editor.id), pathname as string)
-            } catch (_) {
-            }
             return
           }
         }
@@ -983,10 +785,6 @@ class App {
         if (editor) {
           editor.openTab(resolvedPath, {}, true)
         }
-      }
-      try {
-        getSessionService().addRecentDocument(resolvedPath)
-      } catch (_) {
       }
     })
 
@@ -1041,138 +839,6 @@ class App {
 
     ipcMain.handle('mt::fs-trash-item', async(_event, fullPath: string) => {
       return shell.trashItem(fullPath)
-    })
-
-    // --- workspace session integration (supplementary to session IPC module) ---
-
-    // --- Muya editor → session sync channels ---
-
-    ipcMain.on(
-      'mt::session-tab-content',
-      (_e, windowId: string, tabId: string, payload: { content: string; cursor: { line: number; column: number } | null; isDirty: boolean }) => {
-        if (!windowId || !tabId) return
-        try {
-          const service = getSessionService()
-          service.updateTab(windowId, tabId, {
-            draftContent: payload.isDirty ? payload.content : null,
-            isDirty: payload.isDirty,
-            cursor: payload.cursor ?? null
-          })
-        } catch (err) {
-          log.error('[Session] session-tab-content failed:', err)
-        }
-      }
-    )
-
-    ipcMain.on(
-      'mt::session-tab-scroll',
-      (_e, windowId: string, tabId: string, payload: { scrollTop: number; cursor: { line: number; column: number } | null }) => {
-        if (!windowId || !tabId) return
-        try {
-          const service = getSessionService()
-          service.updateTab(windowId, tabId, {
-            scrollTop: payload.scrollTop,
-            cursor: payload.cursor ?? null
-          })
-        } catch (err) {
-          log.error('[Session] session-tab-scroll failed:', err)
-        }
-      }
-    )
-
-    // --- file/tab open handlers with session sync ---
-
-    ipcMain.on('mt::session-tab-created', (_e, windowId: string, tabInfo: { id: string; pathname: string | null; title: string; content: string }) => {
-      if (!windowId || !tabInfo?.id) return
-      try {
-        const service = getSessionService()
-        service.addTab(windowId, {
-          id: tabInfo.id,
-          pathname: tabInfo.pathname,
-          title: tabInfo.title,
-          isDirty: false,
-          scrollTop: 0,
-          cursor: null,
-          draftContent: null,
-          missingReason: null
-        })
-        if (tabInfo.pathname) {
-          service.addRecentDocument(tabInfo.pathname)
-        }
-      } catch (err) {
-        log.error('[Session] session-tab-created failed:', err)
-      }
-    })
-
-    ipcMain.on('mt::session-tab-closed', (_e, windowId: string, tabId: string) => {
-      if (!windowId || !tabId) return
-      try {
-        getSessionService().removeTab(windowId, tabId)
-      } catch (err) {
-        log.error('[Session] session-tab-closed failed:', err)
-      }
-    })
-
-    ipcMain.on('mt::session-tab-activated', (_e, windowId: string, tabId: string) => {
-      if (!windowId) return
-      try {
-        getSessionService().setActiveTab(windowId, tabId || null)
-      } catch (err) {
-        log.error('[Session] session-tab-activated failed:', err)
-      }
-    })
-
-    ipcMain.on('mt::session-tab-saved', (_e, windowId: string, tabId: string, pathname: string, content: string) => {
-      if (!windowId || !tabId) return
-      try {
-        const service = getSessionService()
-        service.updateTab(windowId, tabId, {
-          pathname,
-          isDirty: false,
-          draftContent: null,
-          missingReason: null
-        })
-        service.addRecentDocument(pathname)
-      } catch (err) {
-        log.error('[Session] session-tab-saved failed:', err)
-      }
-    })
-
-    ipcMain.on('mt::session-root-directory', (_e, windowId: string, rootDirectory: string | null) => {
-      if (!windowId) return
-      try {
-        getSessionService().setRootDirectory(windowId, rootDirectory)
-      } catch (err) {
-        log.error('[Session] session-root-directory failed:', err)
-      }
-    })
-
-    ipcMain.on('mt::session-handle-missing-file', async(_e, info: { windowId: string; tabId: string; action: 'recover-from-draft' | 'discard' | 'locate'; newPath?: string }) => {
-      if (!info || !info.windowId || !info.tabId) return
-      const service = getSessionService()
-      const win = service.getWindow(info.windowId)
-      if (!win) return
-      const tab = win.tabs.find((t) => t.id === info.tabId)
-      if (!tab) return
-      try {
-        if (info.action === 'recover-from-draft') {
-          service.updateTab(info.windowId, info.tabId, { missingReason: null })
-        } else if (info.action === 'discard') {
-          service.updateTab(info.windowId, info.tabId, {
-            draftContent: null,
-            isDirty: false,
-            missingReason: null
-          })
-          service.removeTab(info.windowId, info.tabId)
-        } else if (info.action === 'locate' && info.newPath) {
-          service.updateTab(info.windowId, info.tabId, {
-            pathname: info.newPath,
-            missingReason: null
-          })
-        }
-      } catch (err) {
-        log.error('[Session] Handle missing-file action failed:', err)
-      }
     })
   }
 }
