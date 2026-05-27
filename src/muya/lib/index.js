@@ -7,10 +7,11 @@ import DragDrop from './eventHandler/dragDrop'
 import Resize from './eventHandler/resize'
 import ClickEvent from './eventHandler/clickEvent'
 import { CLASS_OR_ID, MUYA_DEFAULT_OPTION } from './config'
-import { wordCount, debounce } from './utils'
+import { wordCount, debounce, scanImageResources, convertToRelativePath } from './utils'
 import ExportMarkdown from './utils/exportMarkdown'
 import ExportHtml from './utils/exportHtml'
 import ToolTip from './ui/tooltip'
+import AssetPanel from './ui/assetPanel'
 import I18nCSS from './utils/i18nCSS'
 import { ipcRenderer } from 'electron'
 import './assets/styles/index.css'
@@ -32,6 +33,7 @@ class Muya {
     this.container = getContainer(container, this.options)
     this.eventCenter = new EventCenter()
     this.tooltip = new ToolTip(this)
+    this.assetPanel = new AssetPanel(this)
     this._sessionTabId = this.options.sessionTabId || null
     this._sessionWindowId = this.options.sessionWindowId || null
     this._sessionContentDebounce = null
@@ -417,6 +419,10 @@ class Muya {
     this.eventCenter.subscribeOnce(event, listener)
   }
 
+  toggleAssetPanel() {
+    this.assetPanel.toggle()
+  }
+
   invalidateImageCache() {
     this.contentState.stateRender.invalidateImageCache()
     this.contentState.render(true)
@@ -546,6 +552,116 @@ class Muya {
     return this.contentState._replaceCurrentWordInlineUnsafe(word, replacement)
   }
 
+  scanImageAssets(options = {}) {
+    return scanImageResources(this.markdown, {
+      baseDirectory: options.baseDirectory || window.DIRNAME,
+      markdownPath: options.markdownPath || null,
+      fileExistenceMap: options.fileExistenceMap || {}
+    })
+  }
+
+  locateImage(imageInfo) {
+    if (!this.container || imageInfo.line < 0) return false
+
+    this._ensureLocateHighlightStyle()
+
+    const blocks = this.contentState.getBlocks()
+    if (!blocks || blocks.length === 0) return false
+
+    let currentLine = 0
+    let targetBlock = null
+
+    for (const block of blocks) {
+      const text = block.text || ''
+      const lineCount = text.split('\n').length || 1
+      if (imageInfo.line >= currentLine && imageInfo.line < currentLine + lineCount) {
+        targetBlock = block
+        break
+      }
+      currentLine += lineCount
+    }
+
+    if (!targetBlock) return false
+
+    const blockElement = document.getElementById(targetBlock.key)
+    if (!blockElement) return false
+
+    const imageElements = blockElement.querySelectorAll('.ag-inline-image')
+    let targetImage = null
+
+    for (const imgEl of imageElements) {
+      const rawEl = imgEl.querySelector('[data-raw]')
+      if (rawEl) {
+        const raw = rawEl.getAttribute('data-raw') || ''
+        if (raw.includes(imageInfo.originalSrc)) {
+          targetImage = imgEl
+          break
+        }
+      }
+    }
+
+    if (!targetImage && imageElements.length > 0) {
+      targetImage = imageElements[0]
+    }
+
+    if (!targetImage) return false
+
+    blockElement.scrollIntoView({ behavior: 'smooth', block: 'center' })
+
+    targetImage.classList.add('ag-image-locate-highlight')
+    setTimeout(() => {
+      targetImage.classList.remove('ag-image-locate-highlight')
+    }, 2000)
+
+    return true
+  }
+
+  convertImagePathsToRelative(images, baseDir) {
+    if (!images || images.length === 0 || !baseDir) return
+
+    const replacements = []
+
+    for (const image of images) {
+      if (image.isAbsolute && image.category === 'local') {
+        const relativePath = convertToRelativePath(image.absolutePath, baseDir)
+        replacements.push({
+          oldSrc: image.src,
+          newSrc: relativePath
+        })
+      }
+    }
+
+    if (replacements.length === 0) return
+
+    let markdown = this.markdown
+    for (const { oldSrc, newSrc } of replacements) {
+      const escapedOldSrc = oldSrc.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      const regex = new RegExp(`(!\\[[^\\]]*\\]\\()${escapedOldSrc}(\\s*["'][^"']*["']?\\))`, 'g')
+      markdown = markdown.replace(regex, `$1${newSrc}$2`)
+    }
+
+    this.setMarkdown(markdown)
+  }
+
+  _ensureLocateHighlightStyle() {
+    if (document.getElementById('ag-locate-highlight-style')) return
+
+    const style = document.createElement('style')
+    style.id = 'ag-locate-highlight-style'
+    style.textContent = `
+      .ag-image-locate-highlight {
+        animation: ag-locate-pulse 0.5s ease-in-out 2;
+        box-shadow: 0 0 0 3px var(--accent-color, #4a90d9);
+        border-radius: 4px;
+      }
+      @keyframes ag-locate-pulse {
+        0%, 100% { box-shadow: 0 0 0 3px var(--accent-color, #4a90d9); }
+        50% { box-shadow: 0 0 0 6px var(--accent-color-light, #7ab8f5); }
+      }
+    `
+    document.head.appendChild(style)
+  }
+
   destroy() {
     this.contentState.clear()
     this.quickInsert?.destroy()
@@ -553,6 +669,7 @@ class Muya {
     this.tablePicker?.destroy()
     this.emojiPicker?.destroy()
     this.imagePathPicker?.destroy()
+    this.assetPanel?.destroy()
     this._mutationObserver?.disconnect()
     this._mutationObserver = null
     this.eventCenter.detachAllDomEvents()

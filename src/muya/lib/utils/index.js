@@ -421,3 +421,11 @@ export const getDefer = () => {
 export const deepClone = (obj) => {
   return JSON.parse(JSON.stringify(obj))
 }
+
+export {
+  scanImageResources,
+  convertToRelativePath,
+  convertToAbsolutePath,
+  batchConvertToRelative,
+  findImageAtPosition
+} from './assetScanner'

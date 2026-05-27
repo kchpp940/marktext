@@ -25,6 +25,7 @@ const keybindingsLinux: Map<string, string> = new Map([
   ['view.full-screen', 'F11'],
   ['view.reload', 'Ctrl+R'],
   ['view.command-palette', 'Ctrl+Shift+P'],
+  ['view.asset-panel', 'Ctrl+Shift+A'],
 
   ['window.minimize', 'Ctrl+M'],
   ['window.toggle-devtools', 'Ctrl+Shift+I'],

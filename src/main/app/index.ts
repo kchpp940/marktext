@@ -23,6 +23,7 @@ import { setLanguage } from '../i18n'
 import { getNativeThemeSource, isDarkApplicationTheme } from './nativeTheme'
 import type Accessor from './accessor'
 import { registerCommandPaletteIpc } from '../keyboard/commandPaletteIpc'
+import { registerAssetPanelIpc } from '../assetPanel'
 
 interface CliArgs {
   _: string[]
@@ -663,6 +664,7 @@ class App {
     registerKeyboardListeners()
     registerSpellcheckerListeners()
     registerCommandPaletteIpc(this._accessor.keybindings.registry)
+    registerAssetPanelIpc()
 
     // Handle language setting requests
     ipcMain.on('mt::get-current-language', (event) => {

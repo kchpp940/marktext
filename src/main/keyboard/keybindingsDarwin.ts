@@ -25,6 +25,7 @@ const keybindingsDarwin: Map<string, string> = new Map([
   ['view.full-screen', 'Ctrl+Cmd+F'],
   ['view.reload', 'Cmd+R'],
   ['view.command-palette', 'Cmd+Shift+P'],
+  ['view.asset-panel', 'Cmd+Shift+A'],
 
   ['window.minimize', 'Cmd+M'],
   ['window.toggle-devtools', 'Cmd+Alt+I'],

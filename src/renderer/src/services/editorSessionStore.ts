@@ -21,6 +21,12 @@ const CHANNELS = {
   CHANGED: 'session:changed'
 } as const
 
+const ASSET_CHANNELS = {
+  CHECK_FILE_EXISTENCE: 'asset-panel:check-file-existence',
+  SCAN_DIRECTORY_IMAGES: 'asset-panel:scan-directory-images',
+  SCAN_ASSETS: 'asset-panel:scan-assets'
+} as const
+
 export class EditorSessionStore {
   private windowId: string
   private listeners: Set<Listener> = new Set()
@@ -107,6 +113,41 @@ export class EditorSessionStore {
 
   setRecentDocuments(list: string[]): void {
     ipcRenderer.send(CHANNELS.SET_RECENT, list)
+  }
+
+  async checkFileExistence(filePaths: string[]): Promise<Record<string, boolean>> {
+    return (await ipcRenderer.invoke(
+      ASSET_CHANNELS.CHECK_FILE_EXISTENCE,
+      filePaths
+    )) as Record<string, boolean>
+  }
+
+  async scanDirectoryImages(
+    dirPath: string,
+    usedPaths: string[]
+  ): Promise<Array<{ absolutePath: string; relativePath: string; category: string }>> {
+    return (await ipcRenderer.invoke(
+      ASSET_CHANNELS.SCAN_DIRECTORY_IMAGES,
+      dirPath,
+      usedPaths
+    )) as Array<{ absolutePath: string; relativePath: string; category: string }>
+  }
+
+  async scanAssets(
+    filePaths: string[],
+    dirPath: string | null
+  ): Promise<{
+    fileExistenceMap: Record<string, boolean>
+    unusedImages: Array<{ absolutePath: string; relativePath: string; category: string }>
+  }> {
+    return (await ipcRenderer.invoke(
+      ASSET_CHANNELS.SCAN_ASSETS,
+      filePaths,
+      dirPath
+    )) as {
+      fileExistenceMap: Record<string, boolean>
+      unusedImages: Array<{ absolutePath: string; relativePath: string; category: string }>
+    }
   }
 
   dispose(): void {

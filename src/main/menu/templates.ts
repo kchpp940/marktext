@@ -96,6 +96,7 @@ export const buildMenuTemplate = (
       { type: 'separator' },
       getMenuItem('view.full-screen') as MenuItemConstructorOptions,
       getMenuItem('view.command-palette') as MenuItemConstructorOptions,
+      getMenuItem('view.asset-panel') as MenuItemConstructorOptions,
       getMenuItem('view.reload') as MenuItemConstructorOptions
     ].filter(Boolean) as MenuItemConstructorOptions[]
   })
