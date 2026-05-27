@@ -9,6 +9,14 @@
 import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
 import type { IpcRendererEvent } from 'electron'
 import pathe from 'pathe'
+import {
+  pathToFileURL,
+  fileURLToPath,
+  escapeMarkdownImagePath,
+  resolveImageSrcForDisplay,
+  getFileNameFromPath,
+  generateMarkdownImage
+} from '../common/filesystem/imagePath'
 
 import type {
   IpcInvokeChannels,
@@ -267,6 +275,15 @@ const pathAPI = {
   // No code in this repo reads `window.path.posix` / `window.path.win32`.
 }
 
+const imagePathAPI = {
+  pathToFileURL,
+  fileURLToPath,
+  escapeMarkdownImagePath,
+  resolveImageSrcForDisplay,
+  getFileNameFromPath,
+  generateMarkdownImage
+}
+
 // Bundled third-party packages occasionally read `process.platform` at module
 // load time (e.g. @hfelix/electron-localshortcut/src/utils.js). Expose a
 // minimal browser-safe `process` global so those imports don't throw before
@@ -289,6 +306,7 @@ try {
   contextBridge.exposeInMainWorld('rgPath', bootInfo?.paths?.ripgrepBinary || '')
   contextBridge.exposeInMainWorld('fileUtils', fileUtilsAPI)
   contextBridge.exposeInMainWorld('path', pathAPI)
+  contextBridge.exposeInMainWorld('imagePath', imagePathAPI)
   contextBridge.exposeInMainWorld('commandExists', commandAPI)
   contextBridge.exposeInMainWorld('i18nUtils', i18nAPI)
   contextBridge.exposeInMainWorld('ripgrep', ripgrepAPI)

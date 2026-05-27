@@ -1,31 +1,19 @@
 import { URL_REG, DATA_URL_REG } from '../config'
 import { correctImageSrc } from '../utils/getImageInfo'
-
-// Browser-friendly replacement for Node's `url.fileURLToPath`. Renderer is
-// sandboxed so we can't reach Node's `url` module.
-const fileURLToPath = (input) => {
-  if (!input) return ''
-  let url
-  try {
-    url = typeof input === 'string' ? new URL(input) : input
-  } catch {
-    return String(input)
-  }
-  if (url.protocol !== 'file:') return String(input)
-  let pathname = decodeURIComponent(url.pathname || '')
-  // On Windows, file:///C:/foo → "/C:/foo"; strip the leading slash.
-  if (/^\/[a-zA-Z]:/.test(pathname)) pathname = pathname.slice(1)
-  return pathname
-}
+import {
+  escapeMarkdownImagePath,
+  generateMarkdownImage,
+  getFileNameFromPath,
+  fileURLToPath
+} from '../utils'
 
 const imageCtrl = (ContentState) => {
   /**
    * insert inline image at the cursor position.
    */
   ContentState.prototype.insertImage = function({ alt = '', src = '', title = '' }) {
-    const match = /(?:\/|\\)?([^./\\]+)\.[a-z]+$/.exec(src)
     if (!alt) {
-      alt = match && match[1] ? match[1] : ''
+      alt = getFileNameFromPath(src)
     }
 
     const { start, end } = this.cursor
@@ -44,21 +32,6 @@ const imageCtrl = (ContentState) => {
     }
     const { text } = block
     const imageFormat = formats.filter((f) => f.type === 'image')
-    // Only encode URLs but not local paths or data URLs
-    let imgUrl
-    if (URL_REG.test(src)) {
-      imgUrl = encodeURI(src)
-    } else if (DATA_URL_REG.test(src)) {
-      imgUrl = src
-    } else {
-      imgUrl = src.replace(/ /g, encodeURI(' ')).replace(/#/g, encodeURIComponent('#'))
-    }
-
-    let srcAndTitle = imgUrl
-
-    if (srcAndTitle && title) {
-      srcAndTitle += ` "${title}"`
-    }
 
     if (
       imageFormat.length === 1 &&
@@ -74,7 +47,8 @@ const imageCtrl = (ContentState) => {
       }
 
       const { start, end } = imageFormat[0].range
-      block.text = text.substring(0, start) + `![${imageAlt}](${srcAndTitle})` + text.substring(end)
+      const imageText = generateMarkdownImage({ alt: imageAlt, src, title })
+      block.text = text.substring(0, start) + imageText + text.substring(end)
 
       this.cursor = {
         start: { key, offset: start + 2 },
@@ -85,8 +59,8 @@ const imageCtrl = (ContentState) => {
       // Replace multi-line text
       const endBlock = this.getBlock(end.key)
       const { text } = endBlock
-      endBlock.text =
-        text.substring(0, endOffset) + `![${alt}](${srcAndTitle})` + text.substring(endOffset)
+      const imageText = generateMarkdownImage({ alt, src, title })
+      endBlock.text = text.substring(0, endOffset) + imageText + text.substring(endOffset)
       const offset = endOffset + 2
       this.cursor = {
         start: { key: end.key, offset },
@@ -96,10 +70,8 @@ const imageCtrl = (ContentState) => {
     } else {
       // Replace single-line text
       const imageAlt = startOffset !== endOffset ? text.substring(startOffset, endOffset) : alt
-      block.text =
-        text.substring(0, start.offset) +
-        `![${imageAlt}](${srcAndTitle})` +
-        text.substring(end.offset)
+      const imageText = generateMarkdownImage({ alt: imageAlt, src, title })
+      block.text = text.substring(0, start.offset) + imageText + text.substring(end.offset)
 
       this.cursor = {
         start: {
@@ -158,18 +130,7 @@ const imageCtrl = (ContentState) => {
     const oldText = block.text
     let imageText = ''
     if (type === 'image') {
-      imageText = '!['
-      if (alt) {
-        imageText += alt
-      }
-      imageText += ']('
-      if (src) {
-        imageText += src.replace(/ /g, encodeURI(' ')).replace(/#/g, encodeURIComponent('#'))
-      }
-      if (title) {
-        imageText += ` "${title}"`
-      }
-      imageText += ')'
+      imageText = generateMarkdownImage({ alt, src, title })
     } else if (type === 'html_tag') {
       const { attrs } = token
       Object.assign(attrs, { alt, src, title })

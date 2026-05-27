@@ -102,7 +102,6 @@ interface ContentChangePayload {
   history?: IFileState['history']
   toc?: TocItem[]
   blocks?: unknown
-  codeMirrorHistory?: unknown
 }
 
 interface SelectionChange {
@@ -1332,8 +1331,7 @@ export const useEditorStore = defineStore('editor', {
       muyaIndexCursor,
       history,
       toc,
-      blocks,
-      codeMirrorHistory
+      blocks
     }: ContentChangePayload): void {
       const preferencesStore = usePreferencesStore()
       const { autoSave } = preferencesStore
@@ -1365,7 +1363,6 @@ export const useEditorStore = defineStore('editor', {
       if (muyaIndexCursor) tab.muyaIndexCursor = muyaIndexCursor
       if (history) tab.history = history
       if (blocks) tab.blocks = blocks
-      if (codeMirrorHistory !== undefined) tab.codeMirrorHistory = codeMirrorHistory
 
       // Only update TOC if it's the current file
       if (id === this.currentFile?.id && toc && !equal(toc, this.listToc)) {

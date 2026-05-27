@@ -3,7 +3,9 @@ import {
   verticalPositionInRect,
   getUniqueId,
   getImageInfo as getImageSrc,
-  checkImageContentType
+  checkImageContentType,
+  generateMarkdownImage,
+  notifyImageError
 } from '../utils'
 import { getImageInfo } from '../utils/getImageInfo'
 import { URL_REG, IMAGE_EXT_REG } from '../config'
@@ -117,7 +119,7 @@ const dragDropCtrl = (ContentState) => {
                 isImage = await checkImageContentType(str)
               }
               if (!isImage) return
-              const text = `![](${str})`
+              const text = generateMarkdownImage({ src: str })
               const imageBlock = this.createBlockP(text)
               const { anchor, position } = dropAnchor
               if (position === 'up') {
@@ -151,7 +153,7 @@ const dragDropCtrl = (ContentState) => {
         const { name } = image
         const path = window.electron.webUtils.getPathForFile(image)
         const id = `loading-${getUniqueId()}`
-        const text = `![${id}](${path})`
+        const text = generateMarkdownImage({ alt: id, src: path })
         const imageBlock = this.createBlockP(text)
         const { anchor, position } = dropAnchor
         if (position === 'up') {
@@ -185,8 +187,7 @@ const dragDropCtrl = (ContentState) => {
             })
           }
         } catch (error) {
-          // TODO: Notify user about an error.
-          console.error('Unexpected error on image action:', error)
+          notifyImageError(this.muya, `Failed to process image: ${error.message || error}`)
         }
       }
       this.muya.eventCenter.dispatch('stateChange')

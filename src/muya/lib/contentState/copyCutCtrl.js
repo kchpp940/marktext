@@ -1,6 +1,6 @@
 import selection from '../selection'
 import { CLASS_OR_ID } from '../config'
-import { escapeHTML } from '../utils'
+import { escapeHTML, fileURLToPath } from '../utils'
 import { getSanitizeHtml } from '../utils/exportHtml'
 import ExportMarkdown from '../utils/exportMarkdown'
 import marked from '../parser/marked'
@@ -135,12 +135,11 @@ const copyCutCtrl = (ContentState) => {
         }
       }
 
-      image.setAttribute(
-        'src',
-        finalSrc
-          .replace('file://', '') // We should not include file:// in the copied image path since markdown should not have the protocol specified
-          .replace(/\?msec=\d+/, '') // We also want to remove the "msec" query parameter used for cache busting
-      )
+      let copySrc = finalSrc.replace(/\?msec=\d+/, '')
+      if (copySrc.startsWith('file://')) {
+        copySrc = fileURLToPath(copySrc)
+      }
+      image.setAttribute('src', copySrc)
     }
 
     const hrs = wrapper.querySelectorAll('[data-role=hr]')

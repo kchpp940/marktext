@@ -1062,7 +1062,6 @@ interface FileChangePayload {
   scrollTop?: number
   muyaIndexCursor?: unknown
   blocks?: unknown
-  fromSourceCodeSwitch?: boolean
 }
 
 // listen for markdown change form source mode or change tabs etc
@@ -1074,20 +1073,19 @@ const handleFileChange = (payload: unknown) => {
     history,
     scrollTop,
     muyaIndexCursor,
-    blocks = undefined,
-    fromSourceCodeSwitch = false
+    blocks = undefined
   } = (payload ?? {}) as FileChangePayload
   const { container } = editor.value
 
   if (editor.value) {
+    if (history) {
+      editor.value.setHistory(history)
+    }
+
     if (typeof newMarkdown === 'string') {
       editor.value.setMarkdown(newMarkdown, newCursor, renderCursor, muyaIndexCursor, blocks)
     } else if (newCursor) {
       editor.value.setCursor(newCursor)
-    }
-
-    if (fromSourceCodeSwitch && history) {
-      editor.value.setHistory(history)
     }
 
     if (typeof scrollTop === 'number') {
@@ -1097,11 +1095,7 @@ const handleFileChange = (payload: unknown) => {
     } else {
       container.style.visibility = 'visible'
       container.style.pointerEvents = 'auto'
-      if (!fromSourceCodeSwitch) {
-        scrollToCursor(0)
-      } else {
-        nextTick(() => scrollToCursor(0))
-      }
+      scrollToCursor(0)
     }
   }
 }

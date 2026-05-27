@@ -260,40 +260,31 @@ export const getImageInfo = (src, baseUrl = window.DIRNAME) => {
   const imageExtension = IMAGE_EXT_REG.test(src)
   const isUrl = URL_REG.test(src) || (imageExtension && /^file:\/\/.+/.test(src))
 
-  // Treat a URL with valid extension as image.
-  if (imageExtension) {
-    // NOTE: Check both "C:\" and "C:/" because we're using "file:///C:/".
-    const isAbsoluteLocal = /^(?:\/|\\\\|[a-zA-Z]:\\|[a-zA-Z]:\/).+/.test(src)
-
-    if (isUrl || (!isAbsoluteLocal && !baseUrl)) {
-      if (!isUrl && !baseUrl) {
-        console.warn('"baseUrl" is not defined!')
-      }
-
-      return {
-        isUnknownType: false,
-        src
-      }
-    } else {
-      // Correct relative path on desktop. If we resolve a absolute path "path.resolve" doesn't do anything.
-      // NOTE: We don't need to convert Windows styled path to UNIX style because Chromium handels this internal.
-      return {
-        isUnknownType: false,
-        src: 'file://' + path.resolve(baseUrl, src)
-      }
-    }
-  } else if (isUrl && !imageExtension) {
-    // Assume it's a valid image and make a http request later
+  if (URL_REG.test(src)) {
     return {
-      isUnknownType: true,
+      isUnknownType: imageExtension ? false : true,
       src
     }
   }
 
-  // Data url
   if (DATA_URL_REG.test(src)) {
     return {
       isUnknownType: false,
+      src
+    }
+  }
+
+  if (imageExtension) {
+    const resolvedSrc = resolveImageSrcForDisplay(src, baseUrl)
+    return {
+      isUnknownType: false,
+      src: resolvedSrc
+    }
+  }
+
+  if (isUrl && !imageExtension) {
+    return {
+      isUnknownType: true,
       src
     }
   }
@@ -421,3 +412,13 @@ export const getDefer = () => {
 export const deepClone = (obj) => {
   return JSON.parse(JSON.stringify(obj))
 }
+
+export {
+  escapeMarkdownImagePath,
+  generateMarkdownImage,
+  resolveImageSrcForDisplay,
+  getFileNameFromPath,
+  notifyImageError,
+  pathToFileURL,
+  fileURLToPath
+} from './imagePath'

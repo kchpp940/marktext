@@ -13,7 +13,6 @@ import { storeToRefs } from 'pinia'
 import codeMirror, { setCursorAtFirstLine, setTextDirection } from '../../codeMirror'
 import { wordCount as getWordCount } from 'muya/lib/utils'
 import { adjustCursor } from '../../util'
-import { createTransactionFromCodeMirror, normalizeMarkdownForCodeMirror } from '../../util/modeSwitch'
 import bus from '../../bus'
 import { oneDarkThemes, railscastsThemes } from '@/config'
 
@@ -81,26 +80,17 @@ const getMarkdownAndCursor = (cm: CMInstance) => {
     )
   }
 
-  anchor = convertToMuyaCursor(anchor)
-  focus = convertToMuyaCursor(focus)
+  anchor = convertToMuyaCursor(anchor) // Selection start as Muya cursor
+  focus = convertToMuyaCursor(focus) // Selection end as Muya cursor
 
+  // Normalize cursor that `anchor` is always before `focus` because
+  // this is the expected behavior in Muya.
   if (anchor && focus && anchor.line > focus.line) {
     const tmpCursor = focus
     focus = anchor
     anchor = tmpCursor
   }
   return { cursor: { focus, anchor }, markdown }
-}
-
-const createModeSwitchTransaction = (cm: CMInstance, id: string) => {
-  return createTransactionFromCodeMirror(
-    id,
-    () => cm.getValue(),
-    (which) => cm.getCursor(which),
-    (lineNumber) => cm.getLine(lineNumber),
-    cm.lineCount(),
-    () => cm.getHistory()
-  )
 }
 
 /**
@@ -299,15 +289,17 @@ const listenChange = () => {
 onMounted(() => {
   if (!currentTab.value) return
   const { id } = currentTab.value
+  // reset currentTab scrollTop position because the codeMirror scroll position is completely different from the muya scroll position
+  // reset blocks as well because the blocks are only valid in muya
+  // reset cursor because this is a direct "key-cursor", not a muyaIndexCursor, which is {focus: number, anchor: number}
   currentTab.value.scrollTop = 0
   currentTab.value.blocks = undefined
   currentTab.value.cursor = undefined
 
   const { markdown, muyaIndexCursor, textDirection } = props
-  const normalizedMarkdown = normalizeMarkdownForCodeMirror(markdown || '')
   const container = sourceCodeContainer.value
   const codeMirrorConfig: Record<string, unknown> = {
-    value: normalizedMarkdown,
+    value: markdown,
     lineNumbers: true,
     autofocus: true,
     lineWrapping: true,
@@ -349,10 +341,6 @@ onMounted(() => {
     event.stopPropagation()
   })
 
-  if (currentTab.value.codeMirrorHistory) {
-    codeMirrorInstance.setHistory(currentTab.value.codeMirrorHistory)
-  }
-
   if (isValidMuyaIndexCursor(muyaIndexCursor)) {
     const { anchor, focus } = muyaIndexCursor
     codeMirrorInstance.setSelection(anchor, focus, { scroll: true })
@@ -376,27 +364,12 @@ onBeforeUnmount(() => {
   bus.off('selectAll', handleSelectAll)
   bus.off('image-action', handleImageAction)
 
-  if (!tabId.value || !editor.value) return
-
-  const transaction = createModeSwitchTransaction(editor.value, tabId.value)
-  const { markdown, selection, codeMirrorHistory } = transaction
-
-  editorStore.LISTEN_FOR_CONTENT_CHANGE({
-    id: tabId.value,
-    markdown,
-    muyaIndexCursor: selection,
-    codeMirrorHistory
-  })
-
-  const history = currentTab.value?.history
+  const { cursor, markdown: newMarkdown } = getMarkdownAndCursor(editor.value)
   bus.emit('file-changed', {
     id: tabId.value,
-    markdown,
-    cursor: selection.focus,
-    muyaIndexCursor: selection,
-    renderCursor: true,
-    history,
-    fromSourceCodeSwitch: true
+    markdown: newMarkdown,
+    muyaIndexCursor: cursor,
+    renderCursor: true
   })
 })
 </script>

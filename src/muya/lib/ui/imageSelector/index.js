@@ -1,7 +1,7 @@
 import BaseFloat from '../baseFloat'
 import { patch, h } from '../../parser/render/snabbdom'
 import { EVENT_KEYS, URL_REG, isWin } from '../../config'
-import { getUniqueId, getImageInfo as getImageSrc } from '../../utils'
+import { getUniqueId, getImageInfo as getImageSrc, notifyImageError } from '../../utils'
 import { getImageInfo } from '../../utils/getImageInfo'
 import './index.css'
 
@@ -212,8 +212,7 @@ class ImageSelector extends BaseFloat {
             })
           }
         } catch (error) {
-          // TODO: Notify user about an error.
-          console.error('Unexpected error on image action:', error)
+          notifyImageError(this.muya, `Failed to process image: ${error.message || error}`)
         }
       } else {
         this.hide()

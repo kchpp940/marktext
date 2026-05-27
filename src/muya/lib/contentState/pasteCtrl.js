@@ -5,7 +5,7 @@ import {
   IMAGE_EXT_REG,
   URL_REG
 } from '../config'
-import { sanitize, getUniqueId, getImageInfo as getImageSrc, getPageTitle } from '../utils'
+import { sanitize, getUniqueId, getImageInfo as getImageSrc, getPageTitle, notifyImageError } from '../utils'
 import { getImageInfo } from '../utils/getImageInfo'
 
 const LIST_REG = /ul|ol/
@@ -168,8 +168,7 @@ const pasteCtrl = (ContentState) => {
       try {
         newSrc = await this.muya.options.imageAction(imagePath, id)
       } catch (error) {
-        // TODO: Notify user about an error.
-        console.error('Unexpected error on image action:', error)
+        notifyImageError(this.muya, `Failed to process pasted image: ${error.message || error}`)
         return null
       }
 
@@ -226,8 +225,7 @@ const pasteCtrl = (ContentState) => {
       try {
         newSrc = await this.muya.options.imageAction(file, id)
       } catch (error) {
-        // TODO: Notify user about an error.
-        console.error('Unexpected error on image action:', error)
+        notifyImageError(this.muya, `Failed to process pasted image: ${error.message || error}`)
         return null
       }
 

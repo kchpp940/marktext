@@ -1,4 +1,4 @@
-import { getUniqueId } from '../../../utils'
+import { getUniqueId, resolveImageSrcForDisplay } from '../../../utils'
 import { insertAfter, operateClassName } from '../../../utils/domManipulate'
 import { CLASS_OR_ID } from '../../../config'
 
@@ -26,8 +26,8 @@ export default function loadImageAsync(imageInfo, attrs, className, imageClass) 
   let h
   let domsrc
 
-  src = src.replace(/ /g, '%20')
-  // Necessary to ensure that marked actually parses these as images when exporting to HTML for printing (Else, it parses ![]() as text and does not render an image)
+  src = resolveImageSrcForDisplay(src)
+  // Resolve relative paths and normalize URL for display
 
   let reload = false
   if (this.loadImageMap.has(src)) {

@@ -4,8 +4,25 @@ import log from 'electron-log'
 import { COMMANDS } from '../../commands'
 import type { CommandManager } from '../../commands'
 import { searchFilesAndDir } from '../../utils/imagePathAutoComplement'
+import { fileURLToPath } from '../../../common/filesystem/imagePath'
 
 type Win = BrowserWindow | null | undefined
+
+const safeDecodeImageSrc = (src: string): string => {
+  let decodedSrc = src
+
+  if (src.startsWith('file://')) {
+    decodedSrc = fileURLToPath(src)
+  } else if (/%[0-9a-fA-F]{2}/.test(src)) {
+    try {
+      decodedSrc = decodeURIComponent(src)
+    } catch {
+      // Use original if decode fails
+    }
+  }
+
+  return decodedSrc
+}
 
 // TODO(Refactor): Move to filesystem and provide generic API to search files in directories.
 ipcMain.on('mt::ask-for-image-auto-path', (e, { pathname, src, id }) => {
@@ -18,7 +35,11 @@ ipcMain.on('mt::ask-for-image-auto-path', (e, { pathname, src, id }) => {
     return
   }
 
-  const fullPath = path.isAbsolute(src) ? src : path.join(path.dirname(pathname), src)
+  const decodedSrc = safeDecodeImageSrc(src)
+
+  const fullPath = path.isAbsolute(decodedSrc)
+    ? decodedSrc
+    : path.join(path.dirname(pathname), decodedSrc)
   // Handle the case where it ends with a trailing slash (i.e. a directory) - we should list everything in the directory
   let dir: string | null = null
   let searchKey: string | null = null
