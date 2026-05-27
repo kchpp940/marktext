@@ -9,9 +9,8 @@ class MarkdownPrint {
    *
    * @param html HTML string
    * @param renderStatic Render for static files like PDF documents
-   * @param baseUrl Base URL for resolving relative image paths
    */
-  renderMarkdown(html: string, renderStatic?: boolean, baseUrl?: string): void {
+  renderMarkdown(html: string, renderStatic?: boolean): void {
     this.clearup()
     const printContainer = document.createElement('article')
     printContainer.classList.add('print-container')
@@ -24,7 +23,7 @@ class MarkdownPrint {
       const images = printContainer.getElementsByTagName('img')
       for (const image of Array.from(images)) {
         const rawSrc = image.getAttribute('src') ?? ''
-        image.src = getImageInfo(rawSrc, baseUrl).src
+        image.src = getImageInfo(rawSrc).src
       }
     }
 

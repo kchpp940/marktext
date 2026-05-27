@@ -12,6 +12,7 @@ import ExportMarkdown from './utils/exportMarkdown'
 import ExportHtml from './utils/exportHtml'
 import ToolTip from './ui/tooltip'
 import I18nCSS from './utils/i18nCSS'
+import { ipcRenderer } from 'electron'
 import './assets/styles/index.css'
 
 class Muya {
@@ -31,6 +32,10 @@ class Muya {
     this.container = getContainer(container, this.options)
     this.eventCenter = new EventCenter()
     this.tooltip = new ToolTip(this)
+    this._sessionTabId = this.options.sessionTabId || null
+    this._sessionWindowId = this.options.sessionWindowId || null
+    this._sessionContentDebounce = null
+    this._sessionScrollDebounce = null
     // UI plugins
     if (Muya.plugins.length) {
       for (const { plugin: Plugin, options: opts } of Muya.plugins) {
@@ -69,6 +74,7 @@ class Muya {
       eventCenter.dispatch('scroll', {
         scrollTop: container.scrollTop
       })
+      this._sessionSyncScroll(container.scrollTop, null)
     }, 100)
 
     eventCenter.attachDOMEvent(container, 'focus', () => {
@@ -120,6 +126,46 @@ class Muya {
     this._mutationObserver.observe(container, config)
   }
 
+  setSessionContext(windowId, tabId) {
+    this._sessionWindowId = windowId
+    this._sessionTabId = tabId
+  }
+
+  _sessionSyncContent(markdown, cursor) {
+    if (!this._sessionWindowId || !this._sessionTabId) return
+    if (this._sessionContentDebounce) {
+      clearTimeout(this._sessionContentDebounce)
+    }
+    this._sessionContentDebounce = setTimeout(() => {
+      this._sessionContentDebounce = null
+      try {
+        ipcRenderer.send('mt::session-tab-content', this._sessionWindowId, this._sessionTabId, {
+          content: markdown,
+          cursor: cursor || null,
+          isDirty: true
+        })
+      } catch (_) {
+      }
+    }, 300)
+  }
+
+  _sessionSyncScroll(scrollTop, cursor) {
+    if (!this._sessionWindowId || !this._sessionTabId) return
+    if (this._sessionScrollDebounce) {
+      clearTimeout(this._sessionScrollDebounce)
+    }
+    this._sessionScrollDebounce = setTimeout(() => {
+      this._sessionScrollDebounce = null
+      try {
+        ipcRenderer.send('mt::session-tab-scroll', this._sessionWindowId, this._sessionTabId, {
+          scrollTop: scrollTop,
+          cursor: cursor || null
+        })
+      } catch (_) {
+      }
+    }, 100)
+  }
+
   dispatchChange = () => {
     const { eventCenter } = this
     const markdown = (this.markdown = this.getMarkdown())
@@ -128,6 +174,8 @@ class Muya {
     const muyaIndexCursor = this.contentState.getMuyaIndexCursor()
     const history = this.getHistory()
     const toc = this.getTOC()
+
+    this._sessionSyncContent(markdown, cursor)
 
     eventCenter.dispatch('change', { markdown, wordCount, cursor, muyaIndexCursor, history, toc })
   }
@@ -139,6 +187,7 @@ class Muya {
 
     this.eventCenter.dispatch('selectionChange', selectionChanges)
     this.eventCenter.dispatch('scroll', { scrollTop: this.container.scrollTop })
+    this._sessionSyncScroll(this.container.scrollTop, cursor)
   }
 
   dispatchSelectionFormats = (cursor) => {
@@ -171,9 +220,6 @@ class Muya {
 
   exportStyledHTML(options) {
     const { markdown } = this
-    if (options?.baseUrl) {
-      this.options.baseUrl = options.baseUrl
-    }
     return new ExportHtml(markdown, this).generate(options)
   }
 

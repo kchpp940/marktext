@@ -202,7 +202,7 @@ Renderer.prototype.image = function(href, title, text) {
     return text
   }
 
-  const result = getImageInfo(href, this.options.baseUrl)
+  const result = getImageInfo(href)
   href = result.src.replace(/\\/g, '/')
 
   href = cleanUrl(this.options.sanitize, this.options.baseUrl, href)

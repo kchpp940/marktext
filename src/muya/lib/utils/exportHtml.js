@@ -5,8 +5,7 @@ import 'katex/dist/contrib/mhchem.min.js'
 import loadRenderer from '../renderers'
 import githubMarkdownCss from 'github-markdown-css/github-markdown.css?inline'
 import exportStyle from '../assets/styles/exportStyle.css?inline'
-import highlightCssLight from 'prismjs/themes/prism.css?inline'
-import highlightCssDark from 'prismjs/themes/prism-okaidia.css?inline'
+import highlightCss from 'prismjs/themes/prism.css?inline'
 import katexCss from 'katex/dist/katex.css?inline'
 import footerHeaderCss from '../assets/styles/headerFooterStyle.css?inline'
 import { EXPORT_DOMPURIFY_CONFIG } from '../config'
@@ -26,8 +25,6 @@ class ExportHtml {
     this.muya = muya
     this.exportContainer = null
     this.mathRendererCalled = false
-    this.baseUrl = muya?.options?.baseUrl || ''
-    this.isDarkTheme = /dark/i.test(muya?.options?.mermaidTheme || '')
   }
 
   async renderMermaid() {
@@ -44,12 +41,18 @@ class ExportHtml {
       preEle.replaceWith(mermaidContainer)
     }
     const mermaid = await loadRenderer('mermaid')
-    const mermaidTheme = this.muya?.options?.mermaidTheme || 'default'
+    // We only export light theme, so set mermaid theme to `default`, in the future, we can choose whick theme to export.
     mermaid.initialize({
       securityLevel: 'strict',
-      theme: mermaidTheme
+      theme: 'default'
     })
     mermaid.init(undefined, this.exportContainer.querySelectorAll('div.mermaid'))
+    if (this.muya) {
+      mermaid.initialize({
+        securityLevel: 'strict',
+        theme: this.muya.options.mermaidTheme
+      })
+    }
   }
 
   async renderDiagram() {
@@ -129,7 +132,6 @@ class ExportHtml {
   async renderHtml(toc) {
     this.mathRendererCalled = false
     let html = marked(this.markdown, {
-      baseUrl: this.baseUrl,
       superSubScript: this.muya ? this.muya.options.superSubScript : false,
       footnote: this.muya ? this.muya.options.footnote : false,
       isGitlabCompatibilityEnabled: this.muya
@@ -205,7 +207,6 @@ class ExportHtml {
   async generate(options) {
     const { printOptimization } = options
 
-    const highlightCss = this.isDarkTheme ? highlightCssDark : highlightCssLight
     // WORKAROUND: Hide Prism.js style when exporting or printing. Otherwise the background color is white in the dark theme.
     const highlightCssStyle = printOptimization ? `@media print { ${highlightCss} }` : highlightCss
     const html = this._prepareHtml(await this.renderHtml(options.toc), options)
@@ -214,7 +215,6 @@ class ExportHtml {
 
     // `extraCss` may changed in the mean time.
     const { title, extraCss } = options
-    const themeClass = this.isDarkTheme ? 'theme-dark' : 'theme-light'
     return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -296,7 +296,7 @@ class ExportHtml {
   <style>${exportStyle}</style>
   <style>${extraCss}</style>
 </head>
-<body class="${themeClass}">
+<body>
   ${html}
 </body>
 </html>`
