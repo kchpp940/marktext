@@ -369,7 +369,11 @@ export const useEditorStore = defineStore('editor', {
       }
 
       // Reload the editor if the tab is currently opened.
-      if (currentFile && pathname === currentFile.pathname) {
+      if (
+        currentFile &&
+        currentFile.pathname &&
+        window.fileUtils.isSamePathSync(currentFile.pathname, pathname)
+      ) {
         // save current state first
         this.currentFile = tab
         const { id, cursor, history, scrollTop, muyaIndexCursor } = tab // Should not use blocks history as this is loaded from disk
@@ -777,6 +781,53 @@ export const useEditorStore = defineStore('editor', {
         window.DIRNAME = window.path.dirname(dest)
       }
       debouncedSendBufferedState()
+    },
+
+    /**
+     * Handle a rename event detected by the watcher (unlink + add pair).
+     * Updates all open tabs whose pathname matches `oldPathname` to the new
+     * pathname/filename, preserving unsaved content, cursor position, and
+     * history. Does NOT mark the file dirty just for the rename.
+     */
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    RENAME_TAB_FROM_WATCHER(change: { oldPathname: string; pathname: string; name: string }): void {
+      const { oldPathname, pathname, name } = change
+      let didUpdate = false
+
+      this.tabs.forEach((tab) => {
+        if (!tab.pathname) return
+        if (!window.fileUtils.isSamePathSync(tab.pathname, oldPathname)) return
+
+        tab.pathname = pathname
+        tab.filename = name
+        didUpdate = true
+      })
+
+      // If the current tab was renamed, update DIRNAME and notify the main
+      // process that the opened file path has changed.
+      if (
+        this.currentFile != null &&
+        this.currentFile.pathname &&
+        window.fileUtils.isSamePathSync(this.currentFile.pathname, pathname)
+      ) {
+        window.DIRNAME = window.path.dirname(pathname)
+        window.electron.ipcRenderer.send(
+          'window-change-file-path',
+          pathname,
+          oldPathname
+        )
+      }
+
+      // Keep the recently-used-documents list in sync.
+      window.electron.ipcRenderer.send(
+        'mt::rename-recently-used-document',
+        oldPathname,
+        pathname
+      )
+
+      if (didUpdate) {
+        debouncedSendBufferedState()
+      }
     },
 
     UPDATE_CURRENT_FILE(currentFile: IFileState): void {
@@ -1309,9 +1360,13 @@ export const useEditorStore = defineStore('editor', {
     },
 
     SET_SAVE_STATUS_WHEN_REMOVE({ pathname }: { pathname: string }): void {
+      if (!pathname) return
       let didUpdateSaveStatus = false
       this.tabs.forEach((f) => {
-        if (f.pathname === pathname) {
+        // Use the same tolerant path comparison as LISTEN_FOR_FILE_CHANGE so
+        // that a pathname reported by the watcher (which may differ in casing
+        // on case-insensitive filesystems) still matches the open tab.
+        if (f.pathname && window.fileUtils.isSamePathSync(f.pathname, pathname)) {
           f.isSaved = false
           didUpdateSaveStatus = true
         }
@@ -1587,6 +1642,45 @@ export const useEditorStore = defineStore('editor', {
                 showConfirm: false,
                 exclusiveType: 'file_changed'
               })
+              debouncedSendBufferedState()
+              break
+            }
+            case 'rename': {
+              // Rename event for a file watch (direct open, no project folder).
+              // Update pathname/filename on the tab in place, preserving all
+              // other state (unsaved content, cursor, history).
+              const { oldPathname, name } = change
+              tab.pathname = pathname
+              tab.filename = name
+
+              if (
+                this.currentFile != null &&
+                this.currentFile.pathname &&
+                window.fileUtils.isSamePathSync(this.currentFile.pathname, pathname)
+              ) {
+                window.DIRNAME = window.path.dirname(pathname)
+                window.electron.ipcRenderer.send(
+                  'window-change-file-path',
+                  pathname,
+                  oldPathname
+                )
+              }
+
+              // Notify the user that the file was renamed externally but the
+              // buffer is still intact.
+              this.pushTabNotification({
+                tabId: id,
+                msg: t('store.editor.fileRenamedOnDisk', { old: filename, new: name }),
+                style: 'info',
+                showConfirm: false,
+                exclusiveType: 'file_changed'
+              })
+              // Keep the recently-used-documents list in sync.
+              window.electron.ipcRenderer.send(
+                'mt::rename-recently-used-document',
+                oldPathname,
+                pathname
+              )
               debouncedSendBufferedState()
               break
             }

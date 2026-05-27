@@ -107,12 +107,36 @@ class AppMenu {
     }
 
     this.updateAppMenu(recentDocuments)
-
     if (needSave) {
-      ensureDirSync(this._userDataPath)
-      const json = JSON.stringify(recentDocuments, null, 2)
-      fs.writeFileSync(RECENTS_PATH, json, 'utf-8')
+      fs.writeFileSync(RECENTS_PATH, JSON.stringify(recentDocuments))
     }
+  }
+
+  /**
+   * Replace an existing recently-used path with a new one. Called when a
+   * file is renamed externally (detected by the watcher as a rename pair)
+   * or via the sidebar rename flow. The entry position in the list is
+   * preserved — the pathname is just updated in place.
+   */
+  replaceRecentlyUsedDocument(oldPathname: string, newPathname: string): void {
+    const { isOsx, RECENTS_PATH } = this
+
+    if (isOsx) return
+
+    const recentDocuments = this.getRecentlyUsedDocuments()
+    const index = recentDocuments.findIndex(
+      (p) =>
+        p === oldPathname ||
+        (p.length === oldPathname.length && p.toLowerCase() === oldPathname.toLowerCase())
+    )
+    if (index === -1) return
+
+    if (recentDocuments[index] === newPathname) return
+
+    recentDocuments[index] = newPathname
+
+    this.updateAppMenu(recentDocuments)
+    fs.writeFileSync(RECENTS_PATH, JSON.stringify(recentDocuments))
   }
 
   /**
@@ -439,6 +463,9 @@ class AppMenu {
   _listenForIpcMain(): void {
     ipcMain.on('mt::add-recently-used-document', (_e, pathname: string) => {
       this.addRecentlyUsedDocument(pathname)
+    })
+    ipcMain.on('mt::rename-recently-used-document', (_e, oldPathname: string, newPathname: string) => {
+      this.replaceRecentlyUsedDocument(oldPathname, newPathname)
     })
     ipcMain.on('mt::update-line-ending-menu', (_e, windowId: number, lineEnding: string) => {
       this.updateLineEndingMenu(windowId, lineEnding)

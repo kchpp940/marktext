@@ -1,6 +1,6 @@
 import { ref, watch } from 'vue'
 import { defineStore } from 'pinia'
-import { addFile, unlinkFile, addDirectory, unlinkDirectory, resortTree, updateFileMtime } from './treeCtrl'
+import { addFile, unlinkFile, addDirectory, unlinkDirectory, resortTree, updateFileMtime, renameFile } from './treeCtrl'
 import { usePreferencesStore } from './preferences'
 import bus from '../bus'
 import { create, paste, rename } from '../util/fileSystem'
@@ -186,6 +186,14 @@ export const useProjectStore = defineStore('project', () => {
           updateFileMtime(projectTree.value, change, String(preferencesStore.fileSortBy), String(preferencesStore.fileSortOrder))
         }
         break
+      case 'rename': {
+        // Rename event from watcher (unlink + add pair detected). Update the
+        // sidebar tree in place and then delegate to the editor store to
+        // update open tabs without losing unsaved content.
+        renameFile(projectTree.value, change)
+        editorStore.RENAME_TAB_FROM_WATCHER(change)
+        break
+      }
       default:
         if (window.electron?.process?.env?.NODE_ENV === 'development') {
           console.log(`Unknown directory watch type: "${type}"`)
@@ -304,6 +312,7 @@ export const useProjectStore = defineStore('project', () => {
     const dest = dirname + PATH_SEPARATOR + name
     rename(src, dest).then(() => {
       editorStore.RENAME_IF_NEEDED({ src, dest })
+      window.electron.ipcRenderer.send('mt::rename-recently-used-document', src, dest)
     })
   }
 

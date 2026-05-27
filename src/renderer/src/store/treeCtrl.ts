@@ -29,6 +29,54 @@ interface TreeFile {
   isMarkdown: boolean
 }
 
+/**
+ * Return the `birthtime` as a numeric ms timestamp, or `NaN` when unavailable.
+ * Both `Date` objects and plain numbers are supported because chokidar / fs.stat
+ * report `birthtime` as a Date and MarkText stores `birthTime` on tree files.
+ */
+const birthTimeMs = (v: number | Date | undefined): number => {
+  if (v instanceof Date) return v.getTime()
+  if (typeof v === 'number' && isFinite(v)) return v
+  return NaN
+}
+
+/**
+ * Detect whether `existing` is the same inode as `incoming`, even when the
+ * pathname / name differs only in casing. On case-insensitive filesystems
+ * (macOS / Windows) chokidar emits `unlink(old)` + `add(new)` for a case-only
+ * rename, and the tree must update in-place rather than leaving the old entry
+ * behind and duplicating.
+ *
+ * We compare by exact pathname first, then fall back to a case-insensitive
+ * name match within the same parent directory combined with a matching
+ * `birthTime` when available. This is conservative — only files that look
+ * like a rename match.
+ */
+const isSameEntry = (
+  existing: TreeFile,
+  incoming: { pathname: string; name: string; birthTime?: number | Date }
+): boolean => {
+  if (existing.pathname === incoming.pathname) return true
+
+  const existingDir = existing.pathname.slice(0, Math.max(0, existing.pathname.length - existing.name.length))
+  const incomingDir = incoming.pathname.slice(0, Math.max(0, incoming.pathname.length - incoming.name.length))
+  const sameDir = existingDir === incomingDir
+  const sameNameCi =
+    existing.name.length === incoming.name.length &&
+    existing.name.toLowerCase() === incoming.name.toLowerCase()
+
+  if (!sameDir || !sameNameCi) return false
+
+  const a = birthTimeMs(existing.birthTime)
+  const b = birthTimeMs(incoming.birthTime)
+  if (Number.isFinite(a) && Number.isFinite(b)) {
+    return a === b
+  }
+  // No reliable birth time: be conservative and treat a same-directory,
+  // case-insensitive name match as the same entry (case-only rename).
+  return true
+}
+
 const safeTime = (v: number | undefined): number => (v !== undefined && isFinite(v) ? v : 0)
 
 const makeFileComparator = (sortBy: string, sortOrder: string) =>
@@ -101,26 +149,58 @@ export const addFile = (tree: TreeFolder, file: any, sortBy: string = 'title', s
   }
 
   // Add file to related directory.
-  if (!currentFolder.files.find((f) => f.name === name)) {
-    // Remove file content from object.
-    const fileCopy: TreeFile = {
-      id: getUniqueId(),
-      birthTime: file.birthTime,
-      mtimeMs: file.mtimeMs,
-      isDirectory: file.isDirectory,
-      isFile: file.isFile,
-      isMarkdown: file.isMarkdown,
-      name: file.name,
-      pathname: file.pathname
+  const existing = currentFolder.files.find((f) => isSameEntry(f, file))
+  if (existing) {
+    // Same entry detected (exact pathname match OR case-only rename).
+    // Update the existing entry in-place so the sidebar reflects the current
+    // casing / mtime without losing its id or re-ordering unnecessarily.
+    existing.name = file.name
+    existing.pathname = file.pathname
+    if (file.birthTime !== undefined) {
+      existing.birthTime = file.birthTime
     }
+    if (file.mtimeMs !== undefined) {
+      existing.mtimeMs = file.mtimeMs
+    }
+    if (file.isMarkdown !== undefined) {
+      existing.isMarkdown = file.isMarkdown
+    }
+    // Re-sort only if the existing position could change (i.e. sorting by
+    // modified time with an updated mtimeMs).
+    if (sortBy === 'modified' && file.mtimeMs !== undefined) {
+      const idx = currentFolder.files.findIndex((f) => f === existing)
+      if (idx !== -1) {
+        currentFolder.files.splice(idx, 1)
+        const comparator = makeFileComparator(sortBy, sortOrder)
+        const newIdx = currentFolder.files.findIndex((f) => comparator(f, existing) > 0)
+        if (newIdx !== -1) {
+          currentFolder.files.splice(newIdx, 0, existing)
+        } else {
+          currentFolder.files.push(existing)
+        }
+      }
+    }
+    return
+  }
 
-    const comparator = makeFileComparator(sortBy, sortOrder)
-    const idx = currentFolder.files.findIndex((f) => comparator(f, fileCopy) > 0)
-    if (idx !== -1) {
-      currentFolder.files.splice(idx, 0, fileCopy)
-    } else {
-      currentFolder.files.push(fileCopy)
-    }
+  // Remove file content from object.
+  const fileCopy: TreeFile = {
+    id: getUniqueId(),
+    birthTime: file.birthTime,
+    mtimeMs: file.mtimeMs,
+    isDirectory: file.isDirectory,
+    isFile: file.isFile,
+    isMarkdown: file.isMarkdown,
+    name: file.name,
+    pathname: file.pathname
+  }
+
+  const comparator = makeFileComparator(sortBy, sortOrder)
+  const idx = currentFolder.files.findIndex((f) => comparator(f, fileCopy) > 0)
+  if (idx !== -1) {
+    currentFolder.files.splice(idx, 0, fileCopy)
+  } else {
+    currentFolder.files.push(fileCopy)
   }
 }
 
@@ -252,5 +332,43 @@ export const unlinkDirectory = (tree: TreeFolder, dir: { pathname: string }): vo
   const index = currentFolder.findIndex((f) => f.pathname === pathname)
   if (index !== -1) {
     currentFolder.splice(index, 1)
+  }
+}
+
+/**
+ * Rename a file in the tree in place (preserves its id / position).
+ * Called when the watcher detects an `unlink` + `add` pair that corresponds
+ * to a single rename operation (including case-only renames).
+ */
+export const renameFile = (
+  tree: TreeFolder,
+  change: { oldPathname: string; pathname: string; name: string; mtimeMs?: number }
+): void => {
+  const { oldPathname, pathname, name, mtimeMs } = change
+  const dirname = window.path.dirname(oldPathname)
+  const subDirectories = getSubdirectoriesFromRoot(tree.pathname, dirname)
+
+  let currentFolder: TreeFolder = tree
+  let currentSubFolders: TreeFolder[] = tree.folders
+  for (const directoryName of subDirectories) {
+    const childFolder = currentSubFolders.find((f) => f.name === directoryName)
+    if (!childFolder) return
+    currentFolder = childFolder
+    currentSubFolders = childFolder.folders
+  }
+
+  // Locate by oldPathname first (exact match), then fall back to case-insensitive
+  // match for case-only renames where oldPathname may already differ in casing.
+  const index = currentFolder.files.findIndex((f) =>
+    f.pathname === oldPathname ||
+    (f.pathname.toLowerCase() === oldPathname.toLowerCase())
+  )
+  if (index === -1) return
+
+  const entry = currentFolder.files[index]
+  entry.pathname = pathname
+  entry.name = name
+  if (mtimeMs !== undefined) {
+    entry.mtimeMs = mtimeMs
   }
 }
