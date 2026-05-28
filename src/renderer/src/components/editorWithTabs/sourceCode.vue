@@ -41,7 +41,6 @@ const editor = ref<CMInstance>(null)
 const commitTimer = ref<ReturnType<typeof setTimeout> | null>(null)
 const viewDestroyed = ref(false)
 const tabId = ref<string | null>(null)
-const isUnmountingForModeTransition = ref(false)
 
 const { theme, sourceCode } = storeToRefs(preferencesStore)
 const { currentFile: currentTab } = storeToRefs(editorStore)
@@ -287,24 +286,6 @@ const listenChange = () => {
   })
 }
 
-const handleCollectSourceSnapshot = () => {
-  if (!editor.value) return
-  const { cursor, markdown } = getMarkdownAndCursor(editor.value)
-  const scrollTop = sourceCodeContainer.value?.scrollTop ?? 0
-  const history = editor.value.getHistory?.() ?? null
-  bus.emit('source-snapshot-response', {
-    id: tabId.value,
-    markdown,
-    muyaIndexCursor: cursor,
-    scrollTop,
-    history
-  })
-}
-
-const handleModeTransitionStart = () => {
-  isUnmountingForModeTransition.value = true
-}
-
 onMounted(() => {
   if (!currentTab.value) return
   const { id } = currentTab.value
@@ -345,8 +326,6 @@ onMounted(() => {
   bus.on('file-changed', handleFileChange)
   bus.on('selectAll', handleSelectAll)
   bus.on('image-action', handleImageAction)
-  bus.on('collect-source-snapshot', handleCollectSourceSnapshot)
-  bus.on('mode-transition-start', handleModeTransitionStart)
 
   // For some reason, code mirror does not seem to play well with Vue's refs if we reference editor.value directly.
   // See https://github.com/codemirror/codemirror5/issues/6886 - hence, we need to use a local variable first.
@@ -384,18 +363,14 @@ onBeforeUnmount(() => {
   bus.off('file-changed', handleFileChange)
   bus.off('selectAll', handleSelectAll)
   bus.off('image-action', handleImageAction)
-  bus.off('collect-source-snapshot', handleCollectSourceSnapshot)
-  bus.off('mode-transition-start', handleModeTransitionStart)
 
-  if (!isUnmountingForModeTransition.value) {
-    const { cursor, markdown: newMarkdown } = getMarkdownAndCursor(editor.value)
-    bus.emit('file-changed', {
-      id: tabId.value,
-      markdown: newMarkdown,
-      muyaIndexCursor: cursor,
-      renderCursor: true
-    })
-  }
+  const { cursor, markdown: newMarkdown } = getMarkdownAndCursor(editor.value)
+  bus.emit('file-changed', {
+    id: tabId.value,
+    markdown: newMarkdown,
+    muyaIndexCursor: cursor,
+    renderCursor: true
+  })
 })
 </script>
 

@@ -261,27 +261,11 @@ export const usePreferencesStore = defineStore('preferences', {
     },
 
     SET_MODE({ type, checked }: ModeTogglePayload): void {
-      if (type === 'sourceCode') {
-        const target = this as unknown as Record<string, unknown>
-        bus.emit('mode-transition-request', { targetMode: checked ? 'source' : 'preview' })
-        return
-      }
       ;(this as unknown as Record<string, unknown>)[type as string] = checked
-    },
-
-    APPLY_SOURCE_CODE_MODE(checked: boolean): void {
-      ;(this as unknown as Record<string, unknown>).sourceCode = checked
-      this.DISPATCH_EDITOR_VIEW_STATE({ sourceCode: checked })
     },
 
     TOGGLE_VIEW_MODE(entryName: keyof PreferencesState | string): void {
       const target = this as unknown as Record<string, unknown>
-
-      if (entryName === 'sourceCode') {
-        bus.emit('mode-transition-request', { targetMode: target.sourceCode ? 'preview' : 'source' })
-        return
-      }
-
       target[entryName as string] = !target[entryName as string]
     },
 
@@ -325,21 +309,18 @@ export const usePreferencesStore = defineStore('preferences', {
       })
       window.electron.ipcRenderer.on('mt::toggle-view-mode-entry', (_event, entryName) => {
         this.TOGGLE_VIEW_MODE(entryName)
-        if (entryName !== 'sourceCode') {
-          const target = this as unknown as Record<string, unknown>
-          this.DISPATCH_EDITOR_VIEW_STATE({ [entryName]: target[entryName] })
-        }
+        const target = this as unknown as Record<string, unknown>
+        this.DISPATCH_EDITOR_VIEW_STATE({ [entryName]: target[entryName] })
       })
     },
 
+    // Toggle a view option and notify main process to toggle menu item.
     LISTEN_TOGGLE_VIEW(): void {
       bus.on('view:toggle-view-entry', (entryName) => {
         const name = entryName as string
         this.TOGGLE_VIEW_MODE(name)
-        if (name !== 'sourceCode') {
-          const target = this as unknown as Record<string, unknown>
-          this.DISPATCH_EDITOR_VIEW_STATE({ [name]: target[name] })
-        }
+        const target = this as unknown as Record<string, unknown>
+        this.DISPATCH_EDITOR_VIEW_STATE({ [name]: target[name] })
       })
     },
 

@@ -87,7 +87,6 @@
 import { ref, reactive, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import log from 'electron-log'
 import Muya from 'muya/lib'
-import ModeTransitionManager, { EditorMode } from 'muya/lib/modeTransitionManager'
 import TablePicker from 'muya/lib/ui/tablePicker'
 import QuickInsert from 'muya/lib/ui/quickInsert'
 import CodePicker from 'muya/lib/ui/codePicker'
@@ -219,7 +218,6 @@ let printer: any = null
 let spellchecker: any = null
 let switchLanguageCommand: any = null
 let imageViewer: SimpleImageViewer | null = null
-let modeTransitionCleanupFns: Array<() => void> = []
 
 class SimpleImageViewer {
   container: HTMLElement
@@ -1077,7 +1075,6 @@ const handleFileChange = (payload: unknown) => {
     muyaIndexCursor,
     blocks = undefined
   } = (payload ?? {}) as FileChangePayload
-
   const { container } = editor.value
 
   if (editor.value) {
@@ -1212,49 +1209,6 @@ onMounted(() => {
   editor.value = new Muya(ele, options)
 
   const { container } = editor.value
-
-  const unsubBeforeModeChange = editor.value.modeTransitionManager.on('beforeModeChange', () => {
-    editor.value?.hideAllFloatTools()
-  })
-
-  const unsubAfterModeChange = editor.value.modeTransitionManager.on('afterModeChange', ({ to }) => {
-    container.style.visibility = 'visible'
-    container.style.pointerEvents = 'auto'
-
-    const isSourceMode = to === EditorMode.SOURCE
-    if (preferencesStore.sourceCode !== isSourceMode) {
-      preferencesStore.APPLY_SOURCE_CODE_MODE(isSourceMode)
-    }
-  })
-
-  modeTransitionCleanupFns = [unsubBeforeModeChange, unsubAfterModeChange]
-
-  const handleModeTransitionRequest = ({ targetMode }: { targetMode: string }) => {
-    if (!editor.value) return
-    const manager = editor.value.modeTransitionManager
-
-    if (targetMode === 'preview' || targetMode !== 'source') {
-      bus.emit('mode-transition-start')
-      manager.pendingSourceSnapshot = null
-      bus.emit('collect-source-snapshot')
-    }
-
-    const mode = targetMode === 'source' ? EditorMode.SOURCE : EditorMode.PREVIEW
-    manager.switchToMode(mode)
-  }
-
-  const handleSourceSnapshotResponse = (snapshot: { id: string; markdown: string; muyaIndexCursor: unknown; scrollTop: number; history: unknown }) => {
-    if (!editor.value) return
-    editor.value.modeTransitionManager.pendingSourceSnapshot = snapshot
-  }
-
-  bus.on('mode-transition-request', handleModeTransitionRequest)
-  bus.on('source-snapshot-response', handleSourceSnapshotResponse)
-
-  modeTransitionCleanupFns.push(() => {
-    bus.off('mode-transition-request', handleModeTransitionRequest)
-    bus.off('source-snapshot-response', handleSourceSnapshotResponse)
-  })
 
   // Listen for language changes and update Muya's translation function
   bus.on('language-changed', handleLanguageChanged)
@@ -1435,11 +1389,6 @@ onBeforeUnmount(() => {
     imageViewer.destroy()
     imageViewer = null
   }
-
-  for (const cleanup of modeTransitionCleanupFns) {
-    cleanup()
-  }
-  modeTransitionCleanupFns = []
 
   if (editor.value) {
     editor.value.destroy()

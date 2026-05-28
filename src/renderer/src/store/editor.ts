@@ -858,7 +858,10 @@ export const useEditorStore = defineStore('editor', {
           showTabBar: !!tabBarVisibility
         })
         layoutStore.DISPATCH_LAYOUT_MENU_ITEMS()
-        preferencesStore.APPLY_SOURCE_CODE_MODE(!!sourceCodeModeEnabled)
+        preferencesStore.SET_MODE({
+          type: 'sourceCode',
+          checked: !!sourceCodeModeEnabled
+        })
 
         if (addBlankTab) {
           this.NEW_UNTITLED_TAB({ selected: true })
