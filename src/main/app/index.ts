@@ -5,7 +5,6 @@ import dayjs from 'dayjs'
 import log from 'electron-log'
 import { app, BrowserWindow, clipboard, dialog, nativeTheme, shell, ipcMain } from 'electron'
 import type { BrowserWindowConstructorOptions } from 'electron'
-import { isChildOfDirectory } from 'common/filesystem/paths'
 import { isLinux, isOsx, isWindows } from '../config'
 import parseArgs from '../cli/parser'
 import { normalizeAndResolvePath } from '../filesystem'
@@ -20,17 +19,21 @@ import EditorWindow from '../windows/editor'
 import SettingWindow from '../windows/setting'
 import { setLanguage } from '../i18n'
 import { getNativeThemeSource, isDarkApplicationTheme } from './nativeTheme'
-import { ExportPresetStore, ExportPresetIpc } from '../exportPreset'
 import type Accessor from './accessor'
+import {
+  type PathInfo,
+  type StartupPreferences,
+  type SessionRestoreSource,
+  type SessionSource,
+  CliPathResolver,
+  LaunchStrategy,
+  WindowAssigner,
+  SessionRestoreManager
+} from '../startup'
 
 interface CliArgs {
   _: string[]
   [flag: string]: unknown
-}
-
-interface PathInfo {
-  isDir: boolean
-  path: string
 }
 
 class App {
@@ -41,8 +44,6 @@ class App {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   private _windowManager: any
   private _themeListenerRegistered: boolean
-  private _exportPresetStore: ExportPresetStore | null
-  private _exportPresetIpc: ExportPresetIpc | null
 
   /**
    * @param accessor The application accessor for application instances.
@@ -62,8 +63,6 @@ class App {
     this._listenForIpcMain()
     // Initialize theme listener
     this._themeListenerRegistered = false
-    this._exportPresetStore = null
-    this._exportPresetIpc = null
   }
 
   /**
@@ -79,20 +78,10 @@ class App {
       const { _openFilesCache, _windowManager } = this
       const args = parseArgs(argv.slice(1)) as CliArgs
 
-      const buf: PathInfo[] = []
-      for (const pathname of args._) {
-        // Ignore all unknown flags
-        if (pathname.startsWith('--')) {
-          continue
-        }
+      const buf = CliPathResolver.resolveFromArgs(args, workingDirectory)
+      const openInNewWindow = CliPathResolver.shouldOpenInNewWindow(args)
 
-        const info = normalizeMarkdownPath(path.resolve(workingDirectory, pathname))
-        if (info) {
-          buf.push(info as PathInfo)
-        }
-      }
-
-      if (args['--new-window']) {
+      if (openInNewWindow) {
         this._openPathList(buf, true)
         return
       }
@@ -123,12 +112,12 @@ class App {
       }
     })
 
-    app.on('activate', () => {
+    app.on('activate', async () => {
       // macOS only
       // On OS X it's common to re-create a window in the app when the
       // dock icon is clicked and there are no other windows open.
       if (this._windowManager.windowCount === 0) {
-        this.ready()
+        await this.ready()
       }
     })
 
@@ -224,13 +213,10 @@ class App {
     return path.join(screenshotFolderPath, fileName)
   }
 
-  ready = (): void => {
+  ready = async (): Promise<void> => {
     const { _args: args, _openFilesCache } = this
     const { preferences, editorBufferStore } = this._accessor
 
-    this._initializeExportPresetStore()
-
-    // Initialize language settings
     const {
       startUpAction,
       defaultDirectoryToOpen,
@@ -246,37 +232,23 @@ class App {
       setLanguage(language)
     }
 
-    if (args._.length) {
-      for (const pathname of args._) {
-        // Ignore all unknown flags
-        if (pathname.startsWith('--')) {
-          continue
-        }
+    const cliPaths = CliPathResolver.resolveFromArgs(args)
+    _openFilesCache.push(...cliPaths)
 
-        const info = normalizeMarkdownPath(pathname)
-        if (info) {
-          _openFilesCache.push(info as PathInfo)
-        }
-      }
-    }
+    const launchDecision = await LaunchStrategy.decide(
+      _openFilesCache,
+      {
+        startUpAction: startUpAction as StartupPreferences['startUpAction'],
+        defaultDirectoryToOpen: defaultDirectoryToOpen as string,
+        lastOpenedFolder: lastOpenedFolder as string
+      },
+      editorBufferStore as SessionRestoreSource,
+      this._accessor.sessionService as SessionSource
+    )
 
-    // We should NOT restore the previous buffer or open a folder if the user just wants to double click to open a file
-    let isRestorePathway = false
-    if (_openFilesCache.length === 0) {
-      if (startUpAction === 'restoreAll') {
-        // Restore based off the previous buffer
-        isRestorePathway = true
-      } else if (startUpAction === 'folder' && defaultDirectoryToOpen) {
-        const info = normalizeMarkdownPath(defaultDirectoryToOpen)
-        if (info) {
-          _openFilesCache.unshift(info as PathInfo)
-        }
-      } else if (startUpAction === 'openLastFolder' && lastOpenedFolder) {
-        const info = normalizeMarkdownPath(lastOpenedFolder)
-        if (info) {
-          _openFilesCache.unshift(info as PathInfo)
-        }
-      }
+    const isRestorePathway = launchDecision.isRestorePathway
+    if (launchDecision.paths.length > 0 && _openFilesCache.length === 0) {
+      _openFilesCache.push(...launchDecision.paths)
     }
 
     nativeTheme.themeSource = getNativeThemeSource({ followSystemTheme, theme })
@@ -386,26 +358,23 @@ class App {
       ])
     }
 
+    const restoreManager = new SessionRestoreManager(
+      editorBufferStore as SessionRestoreSource,
+      this._accessor.sessionService as SessionSource
+    )
+
     const createWindow = (): void => {
       if (isRestorePathway) {
-        // We will restore based off the previous buffer, one window per buffer store file
-        const bufferStores = editorBufferStore.getAll()
-        const bufferStoreList = Object.values(bufferStores) as Array<{
-          id: string
-          filePath: string | null
-        }>
-        if (bufferStoreList.length === 0) {
+        const restorePlan = launchDecision.restorePlan
+        if (!restorePlan || !restorePlan.hasRestorableState) {
           this._createEditorWindow()
           return
         }
-
-        bufferStoreList.forEach((bufferStoreInfo) => {
-          // Read the buffer store file and pass the content
-          this._createEditorWindow(null, [], [], {}, bufferStoreInfo)
+        restoreManager.executeRestore(restorePlan, (rootDir, fileList, markdown, options, bufferInfo) => {
+          this._createEditorWindow(rootDir, fileList, markdown, options, bufferInfo)
         })
       } else if (_openFilesCache.length) {
-        // We should wipe the buffer store if not it will keep creating new windows whenever we open files via double click in the file manager
-        editorBufferStore.clearBufferStoresWithAllSaved()
+        restoreManager.prepareForOpenPaths(_openFilesCache)
         this._openFilesToOpen()
       } else {
         this._createEditorWindow()
@@ -521,126 +490,54 @@ class App {
    */
   private _openPathList(pathsToOpen: PathInfo[], openFilesInSameWindow: boolean = false): void {
     const { _windowManager } = this
-    const openFilesInNewWindow = this._accessor.preferences.getItem('openFilesInNewWindow')
+    const openFilesInNewWindow = this._accessor.preferences.getItem('openFilesInNewWindow') as boolean
 
-    const fileSet = new Set<string>()
-    const directorySet = new Set<string>()
-    for (const { isDir, path } of pathsToOpen) {
-      if (isDir) {
-        directorySet.add(path)
-      } else {
-        fileSet.add(path)
-      }
+    if (openFilesInSameWindow || openFilesInNewWindow) {
+      this._openPathsInNewWindows(pathsToOpen, openFilesInSameWindow)
+      return
     }
 
-    // Filter out directories that are already opened.
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    for (const window of _windowManager.windows.values() as Iterable<any>) {
-      if (window.type === WindowType.EDITOR) {
-        const { openedRootDirectory } = window
-        if (directorySet.has(openedRootDirectory)) {
-          window.bringToFront()
-          directorySet.delete(openedRootDirectory)
-        }
-      }
-    }
+    WindowAssigner.assign(
+      pathsToOpen,
+      { openFilesInSameWindow, openFilesInNewWindow },
+      this._windowManager,
+      (rootDir, fileList) => this._createEditorWindow(rootDir, fileList)
+    )
+  }
 
-    const directoriesToOpen: { rootDirectory: string | null; fileList: string[] }[] = Array.from(
-      directorySet
-    ).map((dir) => ({
-      rootDirectory: dir,
-      fileList: []
-    }))
-    const filesToOpen = Array.from(fileSet)
+  private _openPathsInNewWindows(
+    pathsToOpen: PathInfo[],
+    openFilesInSameWindow: boolean
+  ): void {
+    const { _windowManager } = this
 
-    // Discard all directories except first one and add files.
+    const plan = WindowAssigner.createPlan(
+      pathsToOpen,
+      {},
+      this._windowManager
+    )
+
+    let { directoriesToOpen, filesToOpen } = plan
+
     if (openFilesInSameWindow) {
-      if (directoriesToOpen.length) {
-        directoriesToOpen[0].fileList.push(...filesToOpen)
-        directoriesToOpen.length = 1
-      } else {
-        directoriesToOpen.push({ rootDirectory: null, fileList: [...filesToOpen] })
-      }
-      filesToOpen.length = 0
+      const result = WindowAssigner.assignFilesToDirectories(
+        directoriesToOpen,
+        filesToOpen,
+        true,
+        false
+      )
+      directoriesToOpen = result.directoriesToOpen
+      filesToOpen = result.filesToOpen
     }
 
-    // Find the best window(s) to open the files in.
-    if (!openFilesInSameWindow && !openFilesInNewWindow) {
-      const isFirstWindow = _windowManager.getActiveEditorId() === null
-
-      // Prefer new directories
-      for (let i = 0; i < directoriesToOpen.length; ++i) {
-        const { fileList, rootDirectory } = directoriesToOpen[i]
-
-        let breakOuterLoop = false
-        for (let j = 0; j < filesToOpen.length; ++j) {
-          const pathname = filesToOpen[j]
-          if (isChildOfDirectory(rootDirectory ?? '', pathname)) {
-            if (isFirstWindow) {
-              fileList.push(...filesToOpen)
-              filesToOpen.length = 0
-              breakOuterLoop = true
-              break
-            }
-            fileList.push(pathname)
-            filesToOpen.splice(j, 1)
-            --j
-          }
-        }
-
-        if (breakOuterLoop) {
-          break
-        }
-      }
-
-      // Find for the remaining files the best window to open the files in.
-      if (isFirstWindow && directoriesToOpen.length && filesToOpen.length) {
-        const { fileList } = directoriesToOpen[0]
-        fileList.push(...filesToOpen)
-        filesToOpen.length = 0
-      } else {
-        const windowList = _windowManager.findBestWindowToOpenIn(filesToOpen)
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        for (const item of windowList as any[]) {
-          const { windowId, fileList } = item
-
-          // File list is empty when all files are already opened.
-          if (fileList.length === 0) {
-            continue
-          }
-
-          if (windowId !== null) {
-            const window = _windowManager.get(windowId)
-            if (window) {
-              window.openTabsFromPaths(fileList)
-              window.bringToFront()
-              continue
-            }
-            // else: fallthrough
-          }
-          this._createEditorWindow(null, fileList)
-        }
-      }
-
-      // Directores are always opened in a new window if not already opened.
-      for (const item of directoriesToOpen) {
-        const { rootDirectory, fileList } = item
-        this._createEditorWindow(rootDirectory, fileList)
-      }
-    } else {
-      // Open each file and directory in a new window.
-
-      for (const pathname of filesToOpen) {
-        this._createEditorWindow(null, [pathname])
-      }
-
-      for (const item of directoriesToOpen) {
-        const { rootDirectory, fileList } = item
-        this._createEditorWindow(rootDirectory, fileList)
-      }
+    for (const pathname of filesToOpen) {
+      this._createEditorWindow(null, [pathname])
     }
 
-    // Empty the file list
+    for (const item of directoriesToOpen) {
+      this._createEditorWindow(item.rootDirectory, item.fileList)
+    }
+
     pathsToOpen.length = 0
   }
 
@@ -840,44 +737,6 @@ class App {
     ipcMain.handle('mt::fs-trash-item', async(_event, fullPath: string) => {
       return shell.trashItem(fullPath)
     })
-
-    ipcMain.on('mt::export-pdf', () => {
-      this._handleExportWithPreset('pdf')
-    })
-
-    ipcMain.on('mt::export-html', () => {
-      this._handleExportWithPreset('html')
-    })
-
-    ipcMain.on('mt::export-preset-manager', () => {
-      this._openSettingsWindow('export-presets')
-    })
-  }
-
-  private _handleExportWithPreset(exportType: 'pdf' | 'html'): void {
-    const activeWindow = this._windowManager.getActiveWindow()
-    if (!activeWindow) return
-
-    const preset = this._exportPresetStore?.getActivePresetForType(exportType) || null
-
-    activeWindow.win.browserWindow.webContents.send(
-      'mt::do-export',
-      exportType,
-      preset
-    )
-
-    log.info(`Export ${exportType} requested with preset: ${preset?.name || 'default'}`)
-  }
-
-  private _initializeExportPresetStore(): void {
-    try {
-      const userDataPath = app.getPath('userData')
-      this._exportPresetStore = new ExportPresetStore(userDataPath)
-      this._exportPresetIpc = new ExportPresetIpc(this._exportPresetStore)
-      log.info('Export preset store initialized')
-    } catch (err) {
-      log.error('Failed to initialize export preset store:', err)
-    }
   }
 }
 

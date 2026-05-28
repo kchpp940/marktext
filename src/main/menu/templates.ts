@@ -61,16 +61,6 @@ export const buildMenuTemplate = (
       getMenuItem('file.save') as MenuItemConstructorOptions,
       getMenuItem('file.save-as') as MenuItemConstructorOptions,
       { type: 'separator' },
-      {
-        label: 'Export',
-        submenu: [
-          getMenuItem('file.export-pdf') as MenuItemConstructorOptions,
-          getMenuItem('file.export-html') as MenuItemConstructorOptions,
-          { type: 'separator' },
-          getMenuItem('file.export-preset-manager') as MenuItemConstructorOptions
-        ].filter(Boolean) as MenuItemConstructorOptions[]
-      },
-      { type: 'separator' },
       getMenuItem('file.close-tab') as MenuItemConstructorOptions,
       getMenuItem('file.close-window') as MenuItemConstructorOptions,
       ...(!isOsx ? [{ type: 'separator' }, getMenuItem('file.quit') as MenuItemConstructorOptions] : [])

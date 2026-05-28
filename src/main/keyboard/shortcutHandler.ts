@@ -341,36 +341,6 @@ class Keybindings {
           const win = getActiveWindow()
           win?.webContents.send('mt::settings-open')
         }
-      },
-      'file.export-pdf': {
-        name: 'Export as PDF',
-        description: 'Export current document as PDF using active preset',
-        category: 'File',
-        menuPath: ['File', 'Export', 'PDF'],
-        execute: () => {
-          const win = getActiveWindow()
-          win?.webContents.send('mt::export-pdf')
-        }
-      },
-      'file.export-html': {
-        name: 'Export as HTML',
-        description: 'Export current document as HTML using active preset',
-        category: 'File',
-        menuPath: ['File', 'Export', 'HTML'],
-        execute: () => {
-          const win = getActiveWindow()
-          win?.webContents.send('mt::export-html')
-        }
-      },
-      'file.export-preset-manager': {
-        name: 'Export Preset Manager',
-        description: 'Open export preset manager in settings',
-        category: 'File',
-        menuPath: ['File', 'Export', 'Manage Presets...'],
-        execute: () => {
-          const win = getActiveWindow()
-          win?.webContents.send('mt::export-preset-manager')
-        }
       }
     }
 

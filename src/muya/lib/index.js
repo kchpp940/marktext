@@ -371,13 +371,9 @@ class Muya {
     return this.contentState.history.clearHistory()
   }
 
-  exportStyledHTML(options, preset = null) {
+  exportStyledHTML(options) {
     const { markdown } = this
-    const exporter = new ExportHtml(markdown, this)
-    if (preset) {
-      exporter.setPreset(preset)
-    }
-    return exporter.generate(options)
+    return new ExportHtml(markdown, this).generate(options)
   }
 
   exportHtml() {
