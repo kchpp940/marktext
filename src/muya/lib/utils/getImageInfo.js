@@ -1,6 +1,6 @@
+import { isWin } from '../config'
 import { findNearestParagraph, getOffsetOfParagraph } from '../selection/dom'
 import { tokenizer } from '../parser'
-import { correctImageSrc } from './imagePath'
 
 export const getImageInfo = image => {
   const paragraph = findNearestParagraph(image)
@@ -24,5 +24,17 @@ export const getImageInfo = image => {
   }
 }
 
-export { correctImageSrc }
-
+export const correctImageSrc = src => {
+  if (src) {
+    // Fix ASCII and UNC paths on Windows (#1997).
+    if (isWin && /^(?:[a-zA-Z]:\\|[a-zA-Z]:\/).+/.test(src)) {
+      src = 'file:///' + src.replace(/\\/g, '/')
+    } else if (isWin && /^\\\\\?\\.+/.test(src)) {
+      src = 'file:///' + src.substring(4).replace(/\\/g, '/')
+    } else if (/^\/.+/.test(src)) {
+      // Also adding file protocol on UNIX.
+      src = 'file://' + src
+    }
+  }
+  return src
+}

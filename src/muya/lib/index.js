@@ -378,7 +378,7 @@ class Muya {
 
   exportHtml() {
     const { markdown } = this
-    return new ExportHtml(markdown, this).renderHtml()
+    return new ExportHtml(markdown, this).generate({ toc: '' })
   }
 
   getWordCount(markdown) {

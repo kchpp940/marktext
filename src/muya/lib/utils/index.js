@@ -1,4 +1,6 @@
 import runSanitize from './dompurify'
+import { URL_REG, DATA_URL_REG, IMAGE_EXT_REG } from '../config'
+import path from 'pathe'
 export { getUniqueId, getLongUniqueId } from './random'
 export {
   scanImageResources,
@@ -7,16 +9,6 @@ export {
   batchConvertToRelative,
   findImageAtPosition
 } from './assetScanner'
-export {
-  resolveImageSrc,
-  getImageInfo,
-  correctImageSrc,
-  isExternalUrl,
-  isDataUrl,
-  resolveRelativeToAbsolute,
-  getImageSrcForDom,
-  getImageSrcForExport
-} from './imagePath'
 
 export const generateGithubSlug = (content) => {
   return content
@@ -272,6 +264,61 @@ export const checkImageContentType = (url) => {
   req.send()
 
   return promise
+}
+
+/**
+ * Return image information and correct the relative image path if needed.
+ *
+ * @param {string} src Image url
+ * @param {string} baseUrl Base path; used on desktop to fix the relative image path.
+ */
+export const getImageInfo = (src, baseUrl = window.DIRNAME) => {
+  const imageExtension = IMAGE_EXT_REG.test(src)
+  const isUrl = URL_REG.test(src) || (imageExtension && /^file:\/\/.+/.test(src))
+
+  // Treat a URL with valid extension as image.
+  if (imageExtension) {
+    // NOTE: Check both "C:\" and "C:/" because we're using "file:///C:/".
+    const isAbsoluteLocal = /^(?:\/|\\\\|[a-zA-Z]:\\|[a-zA-Z]:\/).+/.test(src)
+
+    if (isUrl || (!isAbsoluteLocal && !baseUrl)) {
+      if (!isUrl && !baseUrl) {
+        console.warn('"baseUrl" is not defined!')
+      }
+
+      return {
+        isUnknownType: false,
+        src
+      }
+    } else {
+      // Correct relative path on desktop. If we resolve a absolute path "path.resolve" doesn't do anything.
+      // NOTE: We don't need to convert Windows styled path to UNIX style because Chromium handels this internal.
+      return {
+        isUnknownType: false,
+        src: 'file://' + path.resolve(baseUrl, src)
+      }
+    }
+  } else if (isUrl && !imageExtension) {
+    // Assume it's a valid image and make a http request later
+    return {
+      isUnknownType: true,
+      src
+    }
+  }
+
+  // Data url
+  if (DATA_URL_REG.test(src)) {
+    return {
+      isUnknownType: false,
+      src
+    }
+  }
+
+  // Url type is unknown
+  return {
+    isUnknownType: false,
+    src: ''
+  }
 }
 
 export const escapeHTML = (str) =>

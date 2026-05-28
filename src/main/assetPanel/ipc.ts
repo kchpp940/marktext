@@ -2,12 +2,8 @@ import { ipcMain } from 'electron'
 import fs from 'fs'
 import path from 'path'
 import log from 'electron-log'
-import {
-  cleanFilePrefix,
-  toUnixPath,
-  hasImageExtension,
-  convertToRelative
-} from 'common/pathUtils'
+
+const IMAGE_EXT_REG = /\.(?:jpeg|jpg|png|gif|svg|webp)(?=\?|$)/i
 
 export const ASSET_PANEL_CHANNELS = {
   CHECK_FILE_EXISTENCE: 'asset-panel:check-file-existence',
@@ -15,97 +11,138 @@ export const ASSET_PANEL_CHANNELS = {
   SCAN_ASSETS: 'asset-panel:scan-assets'
 } as const
 
-interface UnusedImage {
-  absolutePath: string
-  relativePath: string
-  category: string
-}
-
-const scanDirForUnused = (
-  currentPath: string,
-  usedSet: Set<string>,
-  baseDir: string
-): UnusedImage[] => {
-  const unusedImages: UnusedImage[] = []
-
-  const scanDir = (dirPath: string) => {
-    try {
-      const entries = fs.readdirSync(dirPath, { withFileTypes: true })
-      for (const entry of entries) {
-        const fullPath = path.join(dirPath, entry.name)
-        if (entry.isDirectory()) {
-          if (!entry.name.startsWith('.') && entry.name !== 'node_modules') {
-            scanDir(fullPath)
-          }
-        } else if (entry.isFile() && hasImageExtension(entry.name)) {
-          const normalizedPath = toUnixPath(fullPath)
-          if (!usedSet.has(normalizedPath)) {
-            unusedImages.push({
-              absolutePath: normalizedPath,
-              relativePath: convertToRelative(fullPath, baseDir),
-              category: 'unused'
-            })
-          }
-        }
-      }
-    } catch {
-      // skip unreadable directories
-    }
-  }
-
-  try {
-    const stat = fs.statSync(currentPath)
-    if (stat.isDirectory()) {
-      scanDir(currentPath)
-    }
-  } catch {
-    log.warn(`[AssetPanel] Cannot scan directory: ${currentPath}`)
-  }
-
-  return unusedImages
-}
-
-const checkFileExistence = (filePaths: string[]): Record<string, boolean> => {
-  const result: Record<string, boolean> = {}
-  for (const filePath of filePaths) {
-    const cleanPath = cleanFilePrefix(filePath)
-    try {
-      result[filePath] = fs.existsSync(cleanPath)
-    } catch {
-      result[filePath] = false
-    }
-  }
-  return result
-}
-
 export const registerAssetPanelIpc = (): void => {
   ipcMain.handle(
     ASSET_PANEL_CHANNELS.CHECK_FILE_EXISTENCE,
     async (_event, filePaths: string[]) => {
-      return checkFileExistence(filePaths)
+      const result: Record<string, boolean> = {}
+      for (const filePath of filePaths) {
+        const cleanPath = filePath.replace(/^file:\/\/\/?/, '/')
+        try {
+          result[filePath] = fs.existsSync(cleanPath)
+        } catch {
+          result[filePath] = false
+        }
+      }
+      return result
     }
   )
 
   ipcMain.handle(
     ASSET_PANEL_CHANNELS.SCAN_DIRECTORY_IMAGES,
     async (_event, dirPath: string, usedPaths: string[]) => {
-      const cleanDir = cleanFilePrefix(dirPath)
-      const usedSet = new Set(usedPaths.map(toUnixPath))
-      return scanDirForUnused(cleanDir, usedSet, cleanDir)
+      const cleanDir = dirPath.replace(/^file:\/\/\/?/, '/')
+      const usedSet = new Set(usedPaths.map((p) => p.replace(/\\/g, '/')))
+      const unusedImages: Array<{
+        absolutePath: string
+        relativePath: string
+        category: string
+      }> = []
+
+      const scanDir = (currentPath: string) => {
+        try {
+          const entries = fs.readdirSync(currentPath, { withFileTypes: true })
+          for (const entry of entries) {
+            const fullPath = path.join(currentPath, entry.name)
+            if (entry.isDirectory()) {
+              if (!entry.name.startsWith('.') && entry.name !== 'node_modules') {
+                scanDir(fullPath)
+              }
+            } else if (entry.isFile() && IMAGE_EXT_REG.test(entry.name)) {
+              const normalizedPath = fullPath.replace(/\\/g, '/')
+              if (!usedSet.has(normalizedPath)) {
+                let relativePath = path.relative(cleanDir, fullPath).replace(/\\/g, '/')
+                if (!relativePath.startsWith('.')) {
+                  relativePath = './' + relativePath
+                }
+                unusedImages.push({
+                  absolutePath: normalizedPath,
+                  relativePath,
+                  category: 'unused'
+                })
+              }
+            }
+          }
+        } catch {
+          // skip unreadable directories
+        }
+      }
+
+      if (cleanDir) {
+        try {
+          const stat = fs.statSync(cleanDir)
+          if (stat.isDirectory()) {
+            scanDir(cleanDir)
+          }
+        } catch {
+          log.warn(`[AssetPanel] Cannot scan directory: ${cleanDir}`)
+        }
+      }
+
+      return unusedImages
     }
   )
 
   ipcMain.handle(
     ASSET_PANEL_CHANNELS.SCAN_ASSETS,
     async (_event, filePaths: string[], dirPath: string | null) => {
-      const fileExistenceMap = checkFileExistence(filePaths)
+      const fileExistenceMap: Record<string, boolean> = {}
+      for (const filePath of filePaths) {
+        const cleanPath = filePath.replace(/^file:\/\/\/?/, '/')
+        try {
+          fileExistenceMap[filePath] = fs.existsSync(cleanPath)
+        } catch {
+          fileExistenceMap[filePath] = false
+        }
+      }
 
-      let unusedImages: UnusedImage[] = []
+      let unusedImages: Array<{
+        absolutePath: string
+        relativePath: string
+        category: string
+      }> = []
 
       if (dirPath) {
-        const usedSet = new Set(filePaths.map(toUnixPath))
-        const cleanDir = cleanFilePrefix(dirPath)
-        unusedImages = scanDirForUnused(cleanDir, usedSet, cleanDir)
+        const usedSet = new Set(filePaths.map((p) => p.replace(/\\/g, '/')))
+        const cleanDir = dirPath.replace(/^file:\/\/\/?/, '/')
+
+        const scanDir = (currentPath: string) => {
+          try {
+            const entries = fs.readdirSync(currentPath, { withFileTypes: true })
+            for (const entry of entries) {
+              const fullPath = path.join(currentPath, entry.name)
+              if (entry.isDirectory()) {
+                if (!entry.name.startsWith('.') && entry.name !== 'node_modules') {
+                  scanDir(fullPath)
+                }
+              } else if (entry.isFile() && IMAGE_EXT_REG.test(entry.name)) {
+                const normalizedPath = fullPath.replace(/\\/g, '/')
+                if (!usedSet.has(normalizedPath)) {
+                  let relativePath = path.relative(cleanDir, fullPath).replace(/\\/g, '/')
+                  if (!relativePath.startsWith('.')) {
+                    relativePath = './' + relativePath
+                  }
+                  unusedImages.push({
+                    absolutePath: normalizedPath,
+                    relativePath,
+                    category: 'unused'
+                  })
+                }
+              }
+            }
+          } catch {
+            // skip
+          }
+        }
+
+        try {
+          const stat = fs.statSync(cleanDir)
+          if (stat.isDirectory()) {
+            scanDir(cleanDir)
+          }
+        } catch {
+          log.warn(`[AssetPanel] Cannot scan directory: ${cleanDir}`)
+        }
       }
 
       return { fileExistenceMap, unusedImages }
