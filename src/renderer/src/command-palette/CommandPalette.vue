@@ -102,6 +102,7 @@ const isLoading = ref(false)
 const searchInput = ref<HTMLInputElement | null>(null)
 
 let debounceTimer: ReturnType<typeof setTimeout> | null = null
+let removeToggleListener: (() => void) | null = null
 
 const searchCommands = async (query: string) => {
   isLoading.value = true
@@ -222,33 +223,22 @@ const getBadgeLabel = (field: string): string => {
 }
 
 const handleKeydown = (event: KeyboardEvent) => {
-  const isMac = process.platform === 'darwin'
-  const modifier = isMac ? event.metaKey : event.ctrlKey
-
-  if (modifier && event.shiftKey && event.key.toLowerCase() === 'p') {
-    event.preventDefault()
-    toggle()
-  }
-
   if (event.key === 'Escape' && isOpen.value) {
     close()
   }
 }
 
-const handleIpcMessage = (event: MessageEvent) => {
-  if (event.data?.channel === 'mt::toggle-command-palette') {
-    toggle()
-  }
-}
-
 onMounted(() => {
   window.addEventListener('keydown', handleKeydown)
-  window.addEventListener('message', handleIpcMessage)
+  removeToggleListener = commandPaletteService.onToggle(toggle)
 })
 
 onUnmounted(() => {
   window.removeEventListener('keydown', handleKeydown)
-  window.removeEventListener('message', handleIpcMessage)
+  if (removeToggleListener) {
+    removeToggleListener()
+    removeToggleListener = null
+  }
   if (debounceTimer) {
     clearTimeout(debounceTimer)
   }

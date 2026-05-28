@@ -1,33 +1,35 @@
 import type { MenuItemConstructorOptions } from 'electron'
-import type { KeybindingRegistry, CommandDefinition } from 'common/keybinding'
+import type { KeybindingRegistry } from 'common/keybinding'
 import { isOsx } from '../config'
+
+const getMenuItem = (
+  registry: KeybindingRegistry,
+  executeCommand: (commandId: string) => void,
+  commandId: string,
+  options?: Partial<MenuItemConstructorOptions>
+): MenuItemConstructorOptions | null => {
+  const cmd = registry.getCommandDefinition(commandId)
+  if (!cmd) return null
+
+  const accelerator = registry.getAccelerator(commandId)
+  const availability = registry.checkCommandAvailability(commandId)
+
+  return {
+    id: commandId,
+    label: cmd.name,
+    accelerator: accelerator && accelerator.length > 0 ? accelerator : undefined,
+    enabled: availability.isAvailable,
+    click: () => executeCommand(commandId),
+    ...options
+  }
+}
 
 export const buildMenuTemplate = (
   registry: KeybindingRegistry,
   executeCommand: (commandId: string) => void
 ): MenuItemConstructorOptions[] => {
-  const commands = registry.getAllCommandDefinitions()
-  const commandMap = new Map(commands.map(cmd => [cmd.id, cmd]))
-
-  const getMenuItem = (
-    commandId: string,
-    options?: Partial<MenuItemConstructorOptions>
-  ): MenuItemConstructorOptions | null => {
-    const cmd = commandMap.get(commandId)
-    if (!cmd) return null
-
-    const accelerator = registry.getAccelerator(commandId)
-    const availability = registry.checkCommandAvailability(commandId)
-
-    return {
-      id: commandId,
-      label: cmd.name,
-      accelerator: accelerator && accelerator.length > 0 ? accelerator : undefined,
-      enabled: availability.isAvailable,
-      click: () => executeCommand(commandId),
-      ...options
-    }
-  }
+  const menuItem = (commandId: string, options?: Partial<MenuItemConstructorOptions>) =>
+    getMenuItem(registry, executeCommand, commandId, options)
 
   const template: MenuItemConstructorOptions[] = []
 
@@ -37,7 +39,7 @@ export const buildMenuTemplate = (
       submenu: [
         { role: 'about' },
         { type: 'separator' },
-        getMenuItem('settings.open') as MenuItemConstructorOptions,
+        menuItem('settings.open') as MenuItemConstructorOptions,
         { type: 'separator' },
         { role: 'services' },
         { type: 'separator' },
@@ -45,65 +47,65 @@ export const buildMenuTemplate = (
         { role: 'hideOthers' },
         { role: 'unhide' },
         { type: 'separator' },
-        getMenuItem('file.quit') as MenuItemConstructorOptions
-      ]
+        menuItem('file.quit') as MenuItemConstructorOptions
+      ].filter(Boolean) as MenuItemConstructorOptions[]
     })
   }
 
   template.push({
     label: 'File',
     submenu: [
-      getMenuItem('file.new-window') as MenuItemConstructorOptions,
-      getMenuItem('file.new-tab') as MenuItemConstructorOptions,
+      menuItem('file.new-window') as MenuItemConstructorOptions,
+      menuItem('file.new-tab') as MenuItemConstructorOptions,
       { type: 'separator' },
-      getMenuItem('file.open') as MenuItemConstructorOptions,
+      menuItem('file.open') as MenuItemConstructorOptions,
       { type: 'separator' },
-      getMenuItem('file.save') as MenuItemConstructorOptions,
-      getMenuItem('file.save-as') as MenuItemConstructorOptions,
+      menuItem('file.save') as MenuItemConstructorOptions,
+      menuItem('file.save-as') as MenuItemConstructorOptions,
       { type: 'separator' },
-      getMenuItem('file.close-tab') as MenuItemConstructorOptions,
-      getMenuItem('file.close-window') as MenuItemConstructorOptions,
-      ...(!isOsx ? [{ type: 'separator' }, getMenuItem('file.quit') as MenuItemConstructorOptions] : [])
+      menuItem('file.close-tab') as MenuItemConstructorOptions,
+      menuItem('file.close-window') as MenuItemConstructorOptions,
+      ...(!isOsx ? [{ type: 'separator' }, menuItem('file.quit') as MenuItemConstructorOptions] : [])
     ].filter(Boolean) as MenuItemConstructorOptions[]
   })
 
   template.push({
     label: 'Edit',
     submenu: [
-      getMenuItem('edit.undo') as MenuItemConstructorOptions,
-      getMenuItem('edit.redo') as MenuItemConstructorOptions,
+      menuItem('edit.undo') as MenuItemConstructorOptions,
+      menuItem('edit.redo') as MenuItemConstructorOptions,
       { type: 'separator' },
-      getMenuItem('edit.cut') as MenuItemConstructorOptions,
-      getMenuItem('edit.copy') as MenuItemConstructorOptions,
-      getMenuItem('edit.paste') as MenuItemConstructorOptions,
+      menuItem('edit.cut') as MenuItemConstructorOptions,
+      menuItem('edit.copy') as MenuItemConstructorOptions,
+      menuItem('edit.paste') as MenuItemConstructorOptions,
       { type: 'separator' },
-      getMenuItem('edit.select-all') as MenuItemConstructorOptions,
+      menuItem('edit.select-all') as MenuItemConstructorOptions,
       { type: 'separator' },
-      getMenuItem('edit.find') as MenuItemConstructorOptions,
-      getMenuItem('edit.replace') as MenuItemConstructorOptions
+      menuItem('edit.find') as MenuItemConstructorOptions,
+      menuItem('edit.replace') as MenuItemConstructorOptions
     ].filter(Boolean) as MenuItemConstructorOptions[]
   })
 
   template.push({
     label: 'View',
     submenu: [
-      getMenuItem('view.toggle-sidebar') as MenuItemConstructorOptions,
-      getMenuItem('view.toggle-tabbar') as MenuItemConstructorOptions,
+      menuItem('view.toggle-sidebar') as MenuItemConstructorOptions,
+      menuItem('view.toggle-tabbar') as MenuItemConstructorOptions,
       { type: 'separator' },
-      getMenuItem('view.zoom-in') as MenuItemConstructorOptions,
-      getMenuItem('view.zoom-out') as MenuItemConstructorOptions,
-      getMenuItem('view.zoom-reset') as MenuItemConstructorOptions,
+      menuItem('view.zoom-in') as MenuItemConstructorOptions,
+      menuItem('view.zoom-out') as MenuItemConstructorOptions,
+      menuItem('view.zoom-reset') as MenuItemConstructorOptions,
       { type: 'separator' },
-      getMenuItem('view.full-screen') as MenuItemConstructorOptions,
-      getMenuItem('view.command-palette') as MenuItemConstructorOptions,
-      getMenuItem('view.reload') as MenuItemConstructorOptions
+      menuItem('view.full-screen') as MenuItemConstructorOptions,
+      menuItem('view.command-palette') as MenuItemConstructorOptions,
+      menuItem('view.reload') as MenuItemConstructorOptions
     ].filter(Boolean) as MenuItemConstructorOptions[]
   })
 
   template.push({
     label: 'Window',
     submenu: [
-      getMenuItem('window.minimize') as MenuItemConstructorOptions,
+      menuItem('window.minimize') as MenuItemConstructorOptions,
       { role: 'zoom' },
       { role: 'close' },
       { type: 'separator' },
@@ -114,7 +116,7 @@ export const buildMenuTemplate = (
   template.push({
     label: 'Developer',
     submenu: [
-      getMenuItem('window.toggle-devtools') as MenuItemConstructorOptions
+      menuItem('window.toggle-devtools') as MenuItemConstructorOptions
     ].filter(Boolean) as MenuItemConstructorOptions[]
   })
 
@@ -122,7 +124,7 @@ export const buildMenuTemplate = (
     template.push({
       label: 'Settings',
       submenu: [
-        getMenuItem('settings.open') as MenuItemConstructorOptions
+        menuItem('settings.open') as MenuItemConstructorOptions
       ].filter(Boolean) as MenuItemConstructorOptions[]
     })
   }

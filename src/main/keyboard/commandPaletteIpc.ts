@@ -1,13 +1,6 @@
-import { ipcMain, type BrowserWindow } from 'electron'
+import { ipcMain } from 'electron'
 import type { KeybindingRegistry, CommandMetadata, CommandSearchResult } from 'common/keybinding'
-
-const COMMAND_PALETTE_CHANNELS = {
-  GET_ALL_COMMANDS: 'mt::command-palette-get-all-commands',
-  SEARCH_COMMANDS: 'mt::command-palette-search',
-  EXECUTE_COMMAND: 'mt::command-palette-execute',
-  GET_RECENT_COMMANDS: 'mt::command-palette-get-recent',
-  TOGGLE: 'mt::toggle-command-palette'
-} as const
+import { COMMAND_PALETTE_CHANNELS } from 'common/commands'
 
 export const registerCommandPaletteIpc = (registry: KeybindingRegistry): void => {
   ipcMain.handle(COMMAND_PALETTE_CHANNELS.GET_ALL_COMMANDS, (): CommandMetadata[] => {
