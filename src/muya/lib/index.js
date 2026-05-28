@@ -7,14 +7,24 @@ import DragDrop from './eventHandler/dragDrop'
 import Resize from './eventHandler/resize'
 import ClickEvent from './eventHandler/clickEvent'
 import { CLASS_OR_ID, MUYA_DEFAULT_OPTION } from './config'
-import { wordCount, debounce, scanImageResources, convertToRelativePath } from './utils'
+import { wordCount, debounce, generateGithubSlug, scanImageResources, convertToRelativePath } from './utils'
 import ExportMarkdown from './utils/exportMarkdown'
 import ExportHtml from './utils/exportHtml'
 import ToolTip from './ui/tooltip'
 import AssetPanel from './ui/assetPanel'
 import I18nCSS from './utils/i18nCSS'
+import Outline from './ui/outline'
 import { ipcRenderer } from 'electron'
 import './assets/styles/index.css'
+
+export const BLOCK_TYPES = {
+  HEADING: 'heading',
+  CODE: 'code',
+  MERMAID: 'mermaid',
+  TABLE: 'table',
+  MATH: 'math',
+  IMAGE: 'image'
+}
 
 class Muya {
   static plugins = []
@@ -34,10 +44,18 @@ class Muya {
     this.eventCenter = new EventCenter()
     this.tooltip = new ToolTip(this)
     this.assetPanel = new AssetPanel(this)
+    this.outline = new Outline(this, this.options.outlineOptions)
     this._sessionTabId = this.options.sessionTabId || null
     this._sessionWindowId = this.options.sessionWindowId || null
     this._sessionContentDebounce = null
     this._sessionScrollDebounce = null
+
+    this._outlineActiveFilters = new Set(Object.values(BLOCK_TYPES))
+    this._outlineCollapsedNodes = new Set()
+    this._persistentCurrentSlug = null
+    this._lastToc = null
+    this._lastTocSlugs = new Set()
+    this._persistentCurrentLine = -1
     // UI plugins
     if (Muya.plugins.length) {
       for (const { plugin: Plugin, options: opts } of Muya.plugins) {
@@ -177,15 +195,67 @@ class Muya {
     const history = this.getHistory()
     const toc = this.getTOC()
 
+    const tocChangeInfo = this._detectTocChanges(toc)
+
+    if (cursor && cursor.start) {
+      const currentSlug = cursor.start.key
+      if (currentSlug) {
+        const line = this.findLineBySlug(currentSlug)
+        if (line >= 0) {
+          this._persistentCurrentLine = line
+        }
+      }
+    }
+
+    this._validateAndUpdatePersistentSlug(toc)
+
+    if (tocChangeInfo && tocChangeInfo.changed) {
+      const collapsedChanged = this._cleanupCollapsedNodes(toc)
+      if (collapsedChanged) {
+        tocChangeInfo.collapsedNodesCleaned = true
+      }
+      if (tocChangeInfo.headingLevelChanged) {
+        this._outlineCollapsedNodes.clear()
+      }
+    }
+
+    const currentSlug = this.getCurrentOutlineSlug()
+    if (currentSlug) {
+      this._persistentCurrentSlug = currentSlug
+    } else if (this._persistentCurrentSlug && !this._findTocItem(this._persistentCurrentSlug)) {
+      this._persistentCurrentSlug = this._findFallbackSlug(toc)
+    }
+
+    this._invalidateSlugMaps()
+
     this._sessionSyncContent(markdown, cursor)
 
-    eventCenter.dispatch('change', { markdown, wordCount, cursor, muyaIndexCursor, history, toc })
+    eventCenter.dispatch('change', {
+      markdown,
+      wordCount,
+      cursor,
+      muyaIndexCursor,
+      history,
+      toc,
+      tocChange: tocChangeInfo
+    })
+
+    if (tocChangeInfo && tocChangeInfo.changed && this._persistentCurrentSlug) {
+      setTimeout(() => {
+        this.locateOutlineItem(this._persistentCurrentSlug)
+      }, 0)
+    }
   }
 
   dispatchSelectionChange = (cursor) => {
     const selectionChanges = this.contentState.selectionChange(cursor)
 
     if (!this.container) return
+
+    const currentSlug = this.getCurrentOutlineSlug()
+    if (currentSlug) {
+      this._persistentCurrentSlug = currentSlug
+    }
 
     this.eventCenter.dispatch('selectionChange', selectionChanges)
     this.eventCenter.dispatch('scroll', { scrollTop: this.container.scrollTop })
@@ -208,8 +278,916 @@ class Muya {
     return this.contentState.getHistory()
   }
 
+  getBlockType(block) {
+    const { type, functionType, children } = block
+
+    if (/^h\d$/.test(type)) {
+      return BLOCK_TYPES.HEADING
+    }
+
+    if (type === 'pre' || (type === 'figure' && functionType === 'code')) {
+      const langInput = children.find(c => c.functionType === 'languageInput')
+      if (langInput && langInput.text) {
+        const lang = langInput.text.toLowerCase()
+        if (lang === 'mermaid') {
+          return BLOCK_TYPES.MERMAID
+        }
+        if (lang === 'math' || lang === 'katex' || lang === 'latex') {
+          return BLOCK_TYPES.MATH
+        }
+      }
+      return BLOCK_TYPES.CODE
+    }
+
+    if (type === 'figure' && functionType === 'table') {
+      return BLOCK_TYPES.TABLE
+    }
+
+    if (type === 'figure' && functionType === 'multiplemath') {
+      return BLOCK_TYPES.MATH
+    }
+
+    if (type === 'figure' && functionType === 'html') {
+      const hasImage = children && children.some(c =>
+        c.type === 'span' && c.text && /<img[\s>]/i.test(c.text)
+      )
+      if (hasImage) {
+        return BLOCK_TYPES.IMAGE
+      }
+    }
+
+    if (children && children.length) {
+      const hasImage = children.some(c => {
+        if (c.functionType === 'image') return true
+        if (c.type === 'span' && c.text) {
+          if (/!\[.*\]\(.*\)/.test(c.text)) return true
+        }
+        return false
+      })
+      if (hasImage && !(/h\d/.test(type))) {
+        return BLOCK_TYPES.IMAGE
+      }
+    }
+
+    return null
+  }
+
+  getBlockContent(block, blockType) {
+    const { children, headingStyle } = block
+
+    switch (blockType) {
+      case BLOCK_TYPES.HEADING: {
+        const { text } = children[0]
+        return headingStyle === 'setext'
+          ? text.trim()
+          : text.replace(/^\s*#{1,6}\s{1,}/, '').trim()
+      }
+
+      case BLOCK_TYPES.CODE: {
+        const langInput = children.find(c => c.functionType === 'languageInput')
+        const lang = langInput ? langInput.text || '' : ''
+        const codeContent = children.find(c => c.functionType === 'codeContent')
+        const firstLine = codeContent ? codeContent.text.split('\n')[0] : ''
+        const preview = firstLine.length > 30 ? firstLine.substring(0, 30) + '...' : firstLine
+        return lang ? `[${lang}] ${preview}` : `[Code] ${preview}`
+      }
+
+      case BLOCK_TYPES.MERMAID: {
+        const codeContent = children.find(c => c.functionType === 'codeContent')
+        if (codeContent && codeContent.text) {
+          const firstLine = codeContent.text.split('\n')[0].trim()
+          const diagramType = firstLine.replace(/^\s*/, '').split(/\s/)[0] || ''
+          if (diagramType) {
+            return `[Mermaid: ${diagramType}]`
+          }
+        }
+        return '[Mermaid Diagram]'
+      }
+
+      case BLOCK_TYPES.TABLE: {
+        const rows = children.filter(c => c.type === 'tr')
+        const rowCount = rows.length
+        const firstRow = rows[0]
+        const colCount = firstRow?.children?.length || 0
+        if (firstRow && firstRow.children) {
+          const headers = firstRow.children.map(c => {
+            const text = c.children && c.children[0] ? (c.children[0].text || '').trim() : ''
+            return text.length > 10 ? text.substring(0, 10) + '...' : text
+          })
+          const headerText = headers.filter(Boolean).join(', ')
+          if (headerText) {
+            return `[${colCount}x${rowCount}] ${headerText}`
+          }
+        }
+        return `[Table: ${colCount}x${rowCount}]`
+      }
+
+      case BLOCK_TYPES.MATH: {
+        const codeContent = children.find(c => c.functionType === 'codeContent')
+        if (!codeContent) {
+          const mathBlock = children.find(c => c.type === 'span' && c.text)
+          if (mathBlock) {
+            const formula = mathBlock.text.replace(/^\$\$\s*/, '').replace(/\s*\$\$$/, '').trim()
+            const preview = formula.length > 30 ? formula.substring(0, 30) + '...' : formula
+            return preview ? `[Math] ${preview}` : '[Math Block]'
+          }
+        }
+        if (codeContent && codeContent.text) {
+          const formula = codeContent.text.trim()
+          const preview = formula.length > 30 ? formula.substring(0, 30) + '...' : formula
+          return preview ? `[Math] ${preview}` : '[Math Block]'
+        }
+        return '[Math Block]'
+      }
+
+      case BLOCK_TYPES.IMAGE: {
+        for (const child of (children || [])) {
+          if (child.functionType === 'image') {
+            const altMatch = child.text && child.text.match(/^!\[([^\]]*)\]/)
+            if (altMatch && altMatch[1]) {
+              return altMatch[1].length > 25 ? `[Image] ${altMatch[1].substring(0, 25)}...` : `[Image] ${altMatch[1]}`
+            }
+          }
+          if (child.type === 'span' && child.text) {
+            const altMatch = child.text.match(/!\[([^\]]*)\]\(/)
+            if (altMatch && altMatch[1]) {
+              return altMatch[1].length > 25 ? `[Image] ${altMatch[1].substring(0, 25)}...` : `[Image] ${altMatch[1]}`
+            }
+          }
+        }
+        return '[Image]'
+      }
+
+      default:
+        return ''
+    }
+  }
+
+  getBlockLevel(block, blockType) {
+    if (blockType === BLOCK_TYPES.HEADING) {
+      return +block.type.substring(1)
+    }
+    return 7
+  }
+
+  getTOCWithNesting() {
+    const toc = this.getTOC()
+    let lastHeadingLevel = 0
+
+    for (const item of toc) {
+      if (item.type === BLOCK_TYPES.HEADING) {
+        lastHeadingLevel = item.lvl
+      } else {
+        item.lvl = lastHeadingLevel > 0 ? lastHeadingLevel + 1 : 7
+      }
+    }
+
+    return toc
+  }
+
   getTOC() {
-    return this.contentState.getTOC()
+    const blocks = this.contentState.getBlocks()
+    const toc = []
+    let lineNumber = 0
+
+    const traverseBlocks = (blockList) => {
+      for (const block of blockList) {
+        const blockType = this.getBlockType(block)
+
+        if (blockType) {
+          const content = this.getBlockContent(block, blockType)
+          const lvl = this.getBlockLevel(block, blockType)
+          const slug = block.key
+
+          toc.push({
+            content,
+            lvl,
+            slug,
+            type: blockType,
+            githubSlug: generateGithubSlug(content),
+            line: lineNumber
+          })
+        }
+
+        if (block.children && block.children.length) {
+          const blockType = this.getBlockType(block)
+          if (!blockType) {
+            const hasInlineImage = block.children.some(
+              c => c.functionType === 'image' || (c.type === 'span' && c.text && /!\[.*\]\(.*\)/.test(c.text))
+            )
+            if (hasInlineImage) {
+              toc.push({
+                content: this.getBlockContent(block, BLOCK_TYPES.IMAGE),
+                lvl: 7,
+                slug: block.key,
+                type: BLOCK_TYPES.IMAGE,
+                githubSlug: generateGithubSlug('[Image]'),
+                line: lineNumber
+              })
+            }
+          }
+
+          traverseBlocks(block.children)
+        }
+
+        lineNumber++
+      }
+    }
+
+    traverseBlocks(blocks)
+
+    return toc
+  }
+
+  getExtendedTOC(includeTypes = Object.values(BLOCK_TYPES)) {
+    const toc = this.getTOC()
+    return toc.filter(item => includeTypes.includes(item.type))
+  }
+
+  getFilteredTOC() {
+    return this.getExtendedTOC(this._outlineActiveFilters)
+  }
+
+  setOutlineFilter(type, enabled) {
+    if (enabled) {
+      this._outlineActiveFilters.add(type)
+    } else {
+      if (this._outlineActiveFilters.size > 1) {
+        this._outlineActiveFilters.delete(type)
+      }
+    }
+    this._invalidateSlugMaps()
+    return Array.from(this._outlineActiveFilters)
+  }
+
+  getOutlineFilters() {
+    return Array.from(this._outlineActiveFilters)
+  }
+
+  toggleOutlineFilter(type) {
+    const isActive = this._outlineActiveFilters.has(type)
+    return this.setOutlineFilter(type, !isActive)
+  }
+
+  isOutlineItemFiltered(slug) {
+    const item = this._findTocItem(slug)
+    if (!item) return true
+    return !this._outlineActiveFilters.has(item.type)
+  }
+
+  setOutlineNodeCollapsed(slug, collapsed) {
+    if (collapsed) {
+      this._outlineCollapsedNodes.add(slug)
+    } else {
+      this._outlineCollapsedNodes.delete(slug)
+    }
+    return collapsed
+  }
+
+  toggleOutlineNode(slug) {
+    const collapsed = this._outlineCollapsedNodes.has(slug)
+    return this.setOutlineNodeCollapsed(slug, !collapsed)
+  }
+
+  isOutlineNodeCollapsed(slug) {
+    return this._outlineCollapsedNodes.has(slug)
+  }
+
+  expandAllOutlineNodes() {
+    this._outlineCollapsedNodes.clear()
+  }
+
+  collapseAllOutlineNodes() {
+    this._outlineCollapsedNodes.clear()
+    const toc = this.getFilteredTOC()
+    const hasChildren = new Set()
+    const stack = []
+
+    for (const item of toc) {
+      while (stack.length && stack[stack.length - 1].lvl >= item.lvl) {
+        stack.pop()
+      }
+      if (stack.length > 0) {
+        hasChildren.add(stack[stack.length - 1].slug)
+      }
+      stack.push(item)
+    }
+
+    for (const slug of hasChildren) {
+      this._outlineCollapsedNodes.add(slug)
+    }
+  }
+
+  _findTocItem(slug) {
+    const toc = this.getTOC()
+    return toc.find(item => item.slug === slug) || null
+  }
+
+  _getHeadingParentsOf(slug) {
+    const toc = this.getTOC()
+    const parents = []
+    let headingStack = []
+    let found = false
+
+    for (const item of toc) {
+      if (item.type === BLOCK_TYPES.HEADING) {
+        while (headingStack.length && headingStack[headingStack.length - 1].lvl >= item.lvl) {
+          headingStack.pop()
+        }
+        headingStack.push(item)
+      }
+
+      if (item.slug === slug) {
+        found = true
+        break
+      }
+    }
+
+    if (found) {
+      for (const h of headingStack) {
+        if (h.slug !== slug) {
+          parents.push(h.slug)
+        }
+      }
+    }
+
+    return parents
+  }
+
+  _ensurePathVisible(slug) {
+    const parents = this._getHeadingParentsOf(slug)
+    let changed = false
+
+    for (const parentSlug of parents) {
+      if (this._outlineCollapsedNodes.has(parentSlug)) {
+        this._outlineCollapsedNodes.delete(parentSlug)
+        changed = true
+      }
+    }
+
+    return changed
+  }
+
+  _isItemVisible(slug) {
+    if (this.isOutlineItemFiltered(slug)) return false
+
+    const parents = this._getHeadingParentsOf(slug)
+    for (const parentSlug of parents) {
+      if (this._outlineCollapsedNodes.has(parentSlug)) {
+        return false
+      }
+    }
+
+    return true
+  }
+
+  _findNearestVisibleSlug(slug) {
+    const toc = this.getFilteredTOC()
+    if (toc.length === 0) return null
+
+    let itemIndex = -1
+    for (let i = 0; i < toc.length; i++) {
+      if (toc[i].slug === slug) {
+        itemIndex = i
+        break
+      }
+    }
+
+    if (itemIndex === -1) {
+      const item = this._findTocItem(slug)
+      if (!item) return this._findNearestVisibleSlugByLine()
+
+      let nearestIndex = 0
+      let minDist = Infinity
+      for (let i = 0; i < toc.length; i++) {
+        const dist = Math.abs(toc[i].line - item.line)
+        if (dist < minDist) {
+          minDist = dist
+          nearestIndex = i
+        }
+      }
+      itemIndex = nearestIndex
+    }
+
+    for (let offset = 0; offset < toc.length; offset++) {
+      const beforeIdx = itemIndex - offset
+      const afterIdx = itemIndex + offset
+
+      if (beforeIdx >= 0 && this._isItemVisible(toc[beforeIdx].slug)) {
+        return toc[beforeIdx].slug
+      }
+
+      if (offset > 0 && afterIdx < toc.length && this._isItemVisible(toc[afterIdx].slug)) {
+        return toc[afterIdx].slug
+      }
+    }
+
+    return toc[0] ? toc[0].slug : null
+  }
+
+  _findNearestVisibleSlugByLine() {
+    const currentSlug = this.getCurrentOutlineSlug()
+    if (currentSlug) {
+      return this._findNearestVisibleSlug(currentSlug)
+    }
+    const toc = this.getFilteredTOC()
+    return toc.length > 0 ? toc[0].slug : null
+  }
+
+  _invalidateSlugMaps() {
+    this._slugToLineMap = null
+    this._lineToSlugMap = null
+  }
+
+  _detectTocChanges(newToc) {
+    const oldToc = this._lastToc
+    const oldSlugs = this._lastTocSlugs
+
+    const newSlugs = new Set(newToc.map(item => item.slug))
+
+    const added = []
+    const removed = []
+    const modified = []
+
+    for (const item of newToc) {
+      if (!oldSlugs.has(item.slug)) {
+        added.push(item)
+      }
+    }
+
+    for (const item of (oldToc || [])) {
+      if (!newSlugs.has(item.slug)) {
+        removed.push(item)
+      }
+    }
+
+    if (oldToc && oldToc.length === newToc.length) {
+      for (let i = 0; i < newToc.length; i++) {
+        const newItem = newToc[i]
+        const oldItem = oldToc[i]
+        if (newItem.slug === oldItem.slug) {
+          if (newItem.content !== oldItem.content || newItem.lvl !== oldItem.lvl || newItem.type !== oldItem.type) {
+            modified.push({
+              slug: newItem.slug,
+              old: oldItem,
+              new: newItem
+            })
+          }
+        }
+      }
+    }
+
+    const headingLevelChanged = modified.some(m =>
+      m.old.type === BLOCK_TYPES.HEADING &&
+      m.new.type === BLOCK_TYPES.HEADING &&
+      m.old.lvl !== m.new.lvl
+    )
+
+    const changed = added.length > 0 || removed.length > 0 || modified.length > 0
+
+    this._lastToc = newToc
+    this._lastTocSlugs = newSlugs
+
+    return {
+      changed,
+      added,
+      removed,
+      modified,
+      headingLevelChanged,
+      wasEmpty: !oldToc || oldToc.length === 0,
+      isEmpty: newToc.length === 0
+    }
+  }
+
+  _validateAndUpdatePersistentSlug(toc) {
+    if (!this._persistentCurrentSlug) return
+
+    const slugExists = toc.some(item => item.slug === this._persistentCurrentSlug)
+    if (slugExists) return
+
+    const deletedItem = this._lastToc
+      ? this._lastToc.find(item => item.slug === this._persistentCurrentSlug)
+      : null
+
+    const fallbackLine = deletedItem && deletedItem.line !== undefined
+      ? deletedItem.line
+      : this._persistentCurrentLine
+
+    const fallback = this._findFallbackSlugByLine(toc, fallbackLine)
+    if (fallback) {
+      this._persistentCurrentSlug = fallback
+    }
+  }
+
+  _cleanupCollapsedNodes(toc) {
+    const validSlugs = new Set(toc.map(item => item.slug))
+    const headingSlugs = new Set(
+      toc.filter(item => item.type === BLOCK_TYPES.HEADING).map(item => item.slug)
+    )
+
+    const toRemove = []
+    for (const slug of this._outlineCollapsedNodes) {
+      if (!validSlugs.has(slug) || !headingSlugs.has(slug)) {
+        toRemove.push(slug)
+      }
+    }
+
+    for (const slug of toRemove) {
+      this._outlineCollapsedNodes.delete(slug)
+    }
+
+    return toRemove.length > 0
+  }
+
+  _findFallbackSlug(toc) {
+    if (toc.length === 0) return null
+
+    if (this._persistentCurrentLine >= 0) {
+      const byLine = this._findFallbackSlugByLine(toc, this._persistentCurrentLine)
+      if (byLine) return byLine
+    }
+
+    if (this._persistentCurrentSlug && this._lastToc) {
+      const deletedItem = this._lastToc.find(item => item.slug === this._persistentCurrentSlug)
+      if (deletedItem && deletedItem.line !== undefined) {
+        const byLine = this._findFallbackSlugByLine(toc, deletedItem.line)
+        if (byLine) return byLine
+      }
+    }
+
+    const current = this.getCurrentOutlineSlug()
+    if (current) return current
+
+    return toc[0] ? toc[0].slug : null
+  }
+
+  _findFallbackSlugByLine(toc, targetLine) {
+    if (targetLine < 0 || toc.length === 0) return null
+
+    let bestMatch = null
+    let bestDist = Infinity
+
+    for (const item of toc) {
+      if (item.line === undefined) continue
+
+      const dist = Math.abs(item.line - targetLine)
+      if (dist < bestDist) {
+        bestDist = dist
+        bestMatch = item.slug
+      }
+
+      if (item.line > targetLine) {
+        break
+      }
+    }
+
+    if (!bestMatch && toc.length > 0) {
+      bestMatch = toc[toc.length - 1].slug
+    }
+
+    return bestMatch
+  }
+
+  getPersistentCurrentSlug() {
+    if (this._persistentCurrentSlug) {
+      const item = this._findTocItem(this._persistentCurrentSlug)
+      if (item) return this._persistentCurrentSlug
+
+      const fallback = this._findFallbackSlug(this.getTOC())
+      if (fallback) {
+        this._persistentCurrentSlug = fallback
+        return fallback
+      }
+    }
+
+    const current = this.getCurrentOutlineSlug()
+    if (current) {
+      this._persistentCurrentSlug = current
+      const line = this.findLineBySlug(current)
+      if (line >= 0) {
+        this._persistentCurrentLine = line
+      }
+    }
+
+    return this._persistentCurrentSlug
+  }
+
+  setPersistentCurrentSlug(slug) {
+    if (slug) {
+      this._persistentCurrentSlug = slug
+    }
+  }
+
+  locateOutlineItem(slug) {
+    this._buildSlugLineMaps()
+
+    if (!slug) {
+      slug = this.getPersistentCurrentSlug()
+    }
+
+    if (!slug) {
+      return false
+    }
+
+    this._persistentCurrentSlug = slug
+
+    if (this.isOutlineItemFiltered(slug)) {
+      const nearestSlug = this._findNearestVisibleSlug(slug)
+      if (nearestSlug && nearestSlug !== slug) {
+        this._persistentCurrentSlug = nearestSlug
+        slug = nearestSlug
+      }
+    }
+
+    this._ensurePathVisible(slug)
+
+    this.eventCenter.dispatch('outlineLocate', {
+      slug,
+      originalSlug: this._persistentCurrentSlug
+    })
+
+    if (this.isSourceCodeMode) {
+      return this._locateSourceOutlineItem(slug)
+    } else {
+      return this._locatePreviewOutlineItem(slug)
+    }
+  }
+
+  _buildSlugLineMaps() {
+    const toc = this.getTOC()
+    const slugToLine = new Map()
+    const lineToSlug = new Map()
+
+    for (const item of toc) {
+      if (item.line !== undefined) {
+        slugToLine.set(item.slug, item.line)
+        lineToSlug.set(item.line, item.slug)
+      }
+    }
+
+    this._slugToLineMap = slugToLine
+    this._lineToSlugMap = lineToSlug
+    return { slugToLine, lineToSlug }
+  }
+
+  _ensureSlugLineMaps() {
+    if (!this._slugToLineMap || !this._lineToSlugMap) {
+      this._buildSlugLineMaps()
+    }
+    return { slugToLine: this._slugToLineMap, lineToSlug: this._lineToSlugMap }
+  }
+
+  findLineBySlug(slug) {
+    const { slugToLine } = this._ensureSlugLineMaps()
+    return slugToLine.get(slug) ?? -1
+  }
+
+  findSlugByLine(lineNumber) {
+    if (lineNumber < 0) return null
+    const { lineToSlug } = this._ensureSlugLineMaps()
+
+    if (lineToSlug.has(lineNumber)) {
+      return lineToSlug.get(lineNumber)
+    }
+
+    let bestMatch = null
+    let bestLine = -1
+
+    for (const [line, slug] of lineToSlug.entries()) {
+      if (line <= lineNumber && line > bestLine) {
+        bestLine = line
+        bestMatch = slug
+      }
+    }
+
+    return bestMatch
+  }
+
+  getCurrentOutlineSlug() {
+    const { slugToLine } = this._ensureSlugLineMaps()
+
+    if (this.isSourceCodeMode) {
+      const cm = this._getSourceCodeEditor()
+      if (cm) {
+        try {
+          const line = typeof cm.getCursor === 'function' ? cm.getCursor().line : -1
+          if (line >= 0) {
+            return this.findSlugByLine(line)
+          }
+        } catch (_) {}
+      }
+    }
+
+    const cursor = this.getCursor()
+    if (cursor && cursor.start && cursor.start.key) {
+      if (slugToLine.has(cursor.start.key) || this.getTOC().some(item => item.slug === cursor.start.key)) {
+        return cursor.start.key
+      }
+      const line = slugToLine.get(cursor.start.key)
+      if (line !== undefined) {
+        return cursor.start.key
+      }
+    }
+
+    if (cursor && cursor.start) {
+      const muyaIndex = cursor.start.muyaIndex
+      if (muyaIndex !== undefined && muyaIndex !== null) {
+        const line = typeof muyaIndex === 'number' ? muyaIndex : (muyaIndex.line ?? -1)
+        if (line >= 0) {
+          return this.findSlugByLine(line)
+        }
+      }
+    }
+
+    return null
+  }
+
+  locateOutlineItem(slug) {
+    this._buildSlugLineMaps()
+
+    if (this.isSourceCodeMode) {
+      return this._locateSourceOutlineItem(slug)
+    } else {
+      return this._locatePreviewOutlineItem(slug)
+    }
+  }
+
+  _locatePreviewOutlineItem(slug) {
+    let targetElement = document.getElementById(slug)
+
+    if (!targetElement) {
+      targetElement = this.container.querySelector(`[data-key="${slug}"]`)
+    }
+
+    if (!targetElement) {
+      const allKeys = this.container.querySelectorAll('[data-key]')
+      for (const el of allKeys) {
+        if (el.getAttribute('data-key') === slug) {
+          targetElement = el
+          break
+        }
+      }
+    }
+
+    if (!targetElement) return false
+
+    const containerRect = this.container.getBoundingClientRect()
+    const elementRect = targetElement.getBoundingClientRect()
+    const elementTop = elementRect.top - containerRect.top + this.container.scrollTop
+    const targetScrollTop = elementTop - containerRect.height / 4
+
+    this.container.scrollTo({
+      top: targetScrollTop,
+      behavior: 'smooth'
+    })
+
+    this._flashElement(targetElement)
+
+    return true
+  }
+
+  _locateSourceOutlineItem(slug) {
+    const lineNumber = this.findLineBySlug(slug)
+    if (lineNumber < 0) return false
+
+    const cm = this._getSourceCodeEditor()
+    if (!cm) return false
+
+    try {
+      if (typeof cm.scrollIntoView === 'function') {
+        cm.scrollIntoView({ line: lineNumber, ch: 0 }, 100)
+      } else if (typeof cm.charCoords === 'function' && typeof cm.scrollTo === 'function') {
+        const pos = cm.charCoords({ line: lineNumber, ch: 0 }, 'local')
+        const scrollInfo = cm.getScrollInfo()
+        const targetTop = pos.top - scrollInfo.clientHeight / 4
+        cm.scrollTo(null, targetTop)
+      }
+
+      if (typeof cm.setCursor === 'function') {
+        cm.setCursor({ line: lineNumber, ch: 0 })
+      }
+
+      if (typeof cm.focus === 'function') {
+        cm.focus()
+      }
+    } catch (e) {
+      console.warn('[Muya] Error locating outline item in source mode:', e)
+      return false
+    }
+
+    return true
+  }
+
+  _getSourceCodeEditor() {
+    if (this._cachedSourceEditor) {
+      const el = this._cachedSourceEditor.getWrapperElement
+        ? this._cachedSourceEditor.getWrapperElement()
+        : null
+      if (el && el.isConnected) {
+        return this._cachedSourceEditor
+      }
+      this._cachedSourceEditor = null
+    }
+
+    const cmEls = document.querySelectorAll('.CodeMirror')
+    for (const cmEl of cmEls) {
+      if (cmEl.CodeMirror) {
+        this._cachedSourceEditor = cmEl.CodeMirror
+        return cmEl.CodeMirror
+      }
+    }
+
+    const editorContainer = this.container.parentElement
+    if (editorContainer && editorContainer.parentElement) {
+      const siblings = editorContainer.parentElement.children
+      for (const sibling of siblings) {
+        if (sibling !== editorContainer) {
+          const cm = sibling.querySelector('.CodeMirror')
+          if (cm && cm.CodeMirror) {
+            this._cachedSourceEditor = cm.CodeMirror
+            return cm.CodeMirror
+          }
+        }
+      }
+    }
+
+    return null
+  }
+
+  _flashElement(element) {
+    this._ensureLocateHighlightStyle()
+
+    const highlightId = 'mu-outline-locate-highlight'
+    element.classList.add(highlightId)
+
+    setTimeout(() => {
+      element.classList.remove(highlightId)
+    }, 1000)
+  }
+
+  setSourceCodeMode(isSourceMode, cursor = null) {
+    this.isSourceCodeMode = isSourceMode
+    this._slugToLineMap = null
+    this._lineToSlugMap = null
+    this._cachedSourceEditor = null
+
+    const persistentSlug = this.getPersistentCurrentSlug()
+    if (persistentSlug) {
+      const line = this.findLineBySlug(persistentSlug)
+      if (line >= 0) {
+        this._persistentCurrentLine = line
+      }
+    }
+
+    if (cursor && cursor.start) {
+      this.lastCursorKey = cursor.start.key || cursor.start.muyaIndex
+    } else {
+      const currentCursor = this.getCursor()
+      if (currentCursor && currentCursor.start) {
+        this.lastCursorKey = currentCursor.start.key || currentCursor.start.muyaIndex
+      }
+    }
+
+    const currentSlug = persistentSlug || this.getCurrentOutlineSlug()
+
+    if (currentSlug) {
+      this._persistentCurrentSlug = currentSlug
+    }
+
+    this.eventCenter.dispatch('sourceCodeModeChange', {
+      mode: isSourceMode ? 'source' : 'preview',
+      cursor: cursor || this.getCursor(),
+      lastCursorKey: this.lastCursorKey,
+      currentSlug,
+      persistentSlug
+    })
+
+    setTimeout(() => {
+      if (this._persistentCurrentSlug) {
+        this.locateOutlineItem(this._persistentCurrentSlug)
+      }
+    }, 200)
+  }
+
+  getBlockLineOffset(key) {
+    const blocks = this.contentState.getBlocks()
+    let lineOffset = 0
+
+    const traverse = (blockList) => {
+      for (const block of blockList) {
+        if (block.key === key) {
+          return lineOffset
+        }
+        lineOffset++
+        if (block.children && block.children.length) {
+          const result = traverse(block.children)
+          if (result !== -1) return result
+        }
+      }
+      return -1
+    }
+
+    return traverse(blocks)
   }
 
   setHistory(history) {
@@ -423,6 +1401,121 @@ class Muya {
     this.assetPanel.toggle()
   }
 
+  scanImageAssets(options = {}) {
+    return scanImageResources(this.markdown, {
+      baseDirectory: options.baseDirectory || window.DIRNAME,
+      markdownPath: options.markdownPath || null,
+      fileExistenceMap: options.fileExistenceMap || {}
+    })
+  }
+
+  locateImage(imageInfo) {
+    if (!this.container || imageInfo.line < 0) return false
+
+    this._ensureLocateHighlightStyle()
+
+    const blocks = this.contentState.getBlocks()
+    if (!blocks || blocks.length === 0) return false
+
+    let currentLine = 0
+    let targetBlock = null
+
+    for (const block of blocks) {
+      const text = block.text || ''
+      const lineCount = text.split('\n').length || 1
+      if (imageInfo.line >= currentLine && imageInfo.line < currentLine + lineCount) {
+        targetBlock = block
+        break
+      }
+      currentLine += lineCount
+    }
+
+    if (!targetBlock) return false
+
+    const blockElement = document.getElementById(targetBlock.key)
+    if (!blockElement) return false
+
+    const imageElements = blockElement.querySelectorAll('.ag-inline-image')
+    let targetImage = null
+
+    for (const imgEl of imageElements) {
+      const rawEl = imgEl.querySelector('[data-raw]')
+      if (rawEl) {
+        const raw = rawEl.getAttribute('data-raw') || ''
+        if (raw.includes(imageInfo.originalSrc)) {
+          targetImage = imgEl
+          break
+        }
+      }
+    }
+
+    if (!targetImage && imageElements.length > 0) {
+      targetImage = imageElements[0]
+    }
+
+    if (!targetImage) return false
+
+    blockElement.scrollIntoView({ behavior: 'smooth', block: 'center' })
+
+    targetImage.classList.add('ag-image-locate-highlight')
+    setTimeout(() => {
+      targetImage.classList.remove('ag-image-locate-highlight')
+    }, 2000)
+
+    return true
+  }
+
+  convertImagePathsToRelative(images, baseDir) {
+    if (!images || images.length === 0 || !baseDir) return
+
+    const replacements = []
+
+    for (const image of images) {
+      if (image.isAbsolute && image.category === 'local') {
+        const relativePath = convertToRelativePath(image.absolutePath, baseDir)
+        replacements.push({
+          oldSrc: image.src,
+          newSrc: relativePath
+        })
+      }
+    }
+
+    if (replacements.length === 0) return
+
+    let markdown = this.markdown
+    for (const { oldSrc, newSrc } of replacements) {
+      const escapedOldSrc = oldSrc.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      const regex = new RegExp(`(!\\[[^\\]]*\\]\\()${escapedOldSrc}(\\s*["'][^"']*["']?\\))`, 'g')
+      markdown = markdown.replace(regex, `$1${newSrc}$2`)
+    }
+
+    this.setMarkdown(markdown)
+  }
+
+  _ensureLocateHighlightStyle() {
+    if (document.getElementById('ag-locate-highlight-style')) return
+
+    const style = document.createElement('style')
+    style.id = 'ag-locate-highlight-style'
+    style.textContent = `
+      .ag-image-locate-highlight {
+        animation: ag-locate-pulse 0.5s ease-in-out 2;
+        box-shadow: 0 0 0 3px var(--accent-color, #4a90d9);
+        border-radius: 4px;
+      }
+      @keyframes ag-locate-pulse {
+        0%, 100% { box-shadow: 0 0 0 3px var(--accent-color, #4a90d9); }
+        50% { box-shadow: 0 0 0 6px var(--accent-color-light, #7ab8f5); }
+      }
+      .mu-outline-locate-highlight {
+        outline: 2px solid var(--themeColor, #3b82f6);
+        outline-offset: 2px;
+        transition: outline 0.3s ease;
+      }
+    `
+    document.head.appendChild(style)
+  }
+
   invalidateImageCache() {
     this.contentState.stateRender.invalidateImageCache()
     this.contentState.render(true)
@@ -552,116 +1645,6 @@ class Muya {
     return this.contentState._replaceCurrentWordInlineUnsafe(word, replacement)
   }
 
-  scanImageAssets(options = {}) {
-    return scanImageResources(this.markdown, {
-      baseDirectory: options.baseDirectory || window.DIRNAME,
-      markdownPath: options.markdownPath || null,
-      fileExistenceMap: options.fileExistenceMap || {}
-    })
-  }
-
-  locateImage(imageInfo) {
-    if (!this.container || imageInfo.line < 0) return false
-
-    this._ensureLocateHighlightStyle()
-
-    const blocks = this.contentState.getBlocks()
-    if (!blocks || blocks.length === 0) return false
-
-    let currentLine = 0
-    let targetBlock = null
-
-    for (const block of blocks) {
-      const text = block.text || ''
-      const lineCount = text.split('\n').length || 1
-      if (imageInfo.line >= currentLine && imageInfo.line < currentLine + lineCount) {
-        targetBlock = block
-        break
-      }
-      currentLine += lineCount
-    }
-
-    if (!targetBlock) return false
-
-    const blockElement = document.getElementById(targetBlock.key)
-    if (!blockElement) return false
-
-    const imageElements = blockElement.querySelectorAll('.ag-inline-image')
-    let targetImage = null
-
-    for (const imgEl of imageElements) {
-      const rawEl = imgEl.querySelector('[data-raw]')
-      if (rawEl) {
-        const raw = rawEl.getAttribute('data-raw') || ''
-        if (raw.includes(imageInfo.originalSrc)) {
-          targetImage = imgEl
-          break
-        }
-      }
-    }
-
-    if (!targetImage && imageElements.length > 0) {
-      targetImage = imageElements[0]
-    }
-
-    if (!targetImage) return false
-
-    blockElement.scrollIntoView({ behavior: 'smooth', block: 'center' })
-
-    targetImage.classList.add('ag-image-locate-highlight')
-    setTimeout(() => {
-      targetImage.classList.remove('ag-image-locate-highlight')
-    }, 2000)
-
-    return true
-  }
-
-  convertImagePathsToRelative(images, baseDir) {
-    if (!images || images.length === 0 || !baseDir) return
-
-    const replacements = []
-
-    for (const image of images) {
-      if (image.isAbsolute && image.category === 'local') {
-        const relativePath = convertToRelativePath(image.absolutePath, baseDir)
-        replacements.push({
-          oldSrc: image.src,
-          newSrc: relativePath
-        })
-      }
-    }
-
-    if (replacements.length === 0) return
-
-    let markdown = this.markdown
-    for (const { oldSrc, newSrc } of replacements) {
-      const escapedOldSrc = oldSrc.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-      const regex = new RegExp(`(!\\[[^\\]]*\\]\\()${escapedOldSrc}(\\s*["'][^"']*["']?\\))`, 'g')
-      markdown = markdown.replace(regex, `$1${newSrc}$2`)
-    }
-
-    this.setMarkdown(markdown)
-  }
-
-  _ensureLocateHighlightStyle() {
-    if (document.getElementById('ag-locate-highlight-style')) return
-
-    const style = document.createElement('style')
-    style.id = 'ag-locate-highlight-style'
-    style.textContent = `
-      .ag-image-locate-highlight {
-        animation: ag-locate-pulse 0.5s ease-in-out 2;
-        box-shadow: 0 0 0 3px var(--accent-color, #4a90d9);
-        border-radius: 4px;
-      }
-      @keyframes ag-locate-pulse {
-        0%, 100% { box-shadow: 0 0 0 3px var(--accent-color, #4a90d9); }
-        50% { box-shadow: 0 0 0 6px var(--accent-color-light, #7ab8f5); }
-      }
-    `
-    document.head.appendChild(style)
-  }
-
   destroy() {
     this.contentState.clear()
     this.quickInsert?.destroy()
@@ -670,10 +1653,21 @@ class Muya {
     this.emojiPicker?.destroy()
     this.imagePathPicker?.destroy()
     this.assetPanel?.destroy()
+    this.outline?.destroy()
     this._mutationObserver?.disconnect()
     this._mutationObserver = null
     this.eventCenter.detachAllDomEvents()
     this.eventCenter.unsubscribeAll()
+
+    this._slugToLineMap = null
+    this._lineToSlugMap = null
+    this._cachedSourceEditor = null
+    this._lastToc = null
+    this._lastTocSlugs.clear()
+    this._outlineActiveFilters.clear()
+    this._outlineCollapsedNodes.clear()
+    this._persistentCurrentSlug = null
+    this._persistentCurrentLine = -1
   }
 }
 

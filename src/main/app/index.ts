@@ -13,7 +13,6 @@ import { normalizeMarkdownPath } from '../filesystem/markdown'
 import { registerKeyboardListeners } from '../keyboard'
 import { selectTheme } from '../menu/actions/theme'
 import { dockMenu } from '../menu/templates'
-import { MenuManager } from '../menu'
 import registerSpellcheckerListeners from '../spellchecker'
 import { watchers } from '../utils/imagePathAutoComplement'
 import { WindowType } from '../windows/base'
@@ -22,8 +21,6 @@ import SettingWindow from '../windows/setting'
 import { setLanguage } from '../i18n'
 import { getNativeThemeSource, isDarkApplicationTheme } from './nativeTheme'
 import type Accessor from './accessor'
-import { registerCommandPaletteIpc } from '../keyboard/commandPaletteIpc'
-import { registerAssetPanelIpc } from '../assetPanel'
 
 interface CliArgs {
   _: string[]
@@ -276,10 +273,6 @@ class App {
     }
 
     nativeTheme.themeSource = getNativeThemeSource({ followSystemTheme, theme })
-
-    const menuManager = new MenuManager(this._accessor.keybindings.registry)
-    ;(this._accessor as any).menu = menuManager
-    menuManager.refreshMenu()
 
     // Apply theme at startup if "Follow system theme" is enabled
     const isDarkTheme = isDarkApplicationTheme(theme)
@@ -663,8 +656,6 @@ class App {
   private _listenForIpcMain(): void {
     registerKeyboardListeners()
     registerSpellcheckerListeners()
-    registerCommandPaletteIpc(this._accessor.keybindings.registry)
-    registerAssetPanelIpc()
 
     // Handle language setting requests
     ipcMain.on('mt::get-current-language', (event) => {

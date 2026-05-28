@@ -300,17 +300,6 @@ class Keybindings {
           win?.webContents.send('mt::toggle-command-palette')
         }
       },
-      'view.asset-panel': {
-        name: 'Asset Panel',
-        description: 'Open asset panel to manage image resources',
-        category: 'View',
-        menuPath: ['View', 'Asset Panel'],
-        tags: ['image', 'asset', 'resource', 'picture'],
-        execute: () => {
-          const win = getActiveWindow()
-          win?.webContents.send('mt::toggle-asset-panel')
-        }
-      },
       'view.reload': {
         name: 'Reload',
         description: 'Reload the window',

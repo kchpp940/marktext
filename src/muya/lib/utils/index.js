@@ -2,6 +2,22 @@ import runSanitize from './dompurify'
 import { URL_REG, DATA_URL_REG, IMAGE_EXT_REG } from '../config'
 import path from 'pathe'
 export { getUniqueId, getLongUniqueId } from './random'
+export {
+  scanImageResources,
+  convertToRelativePath,
+  convertToAbsolutePath,
+  batchConvertToRelative,
+  findImageAtPosition
+} from './assetScanner'
+
+export const generateGithubSlug = (content) => {
+  return content
+    .toLowerCase()
+    .replace(/[^\w\u4e00-\u9fa5\s-]/g, '')
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+}
 
 const TIMEOUT = 1500
 
@@ -421,11 +437,3 @@ export const getDefer = () => {
 export const deepClone = (obj) => {
   return JSON.parse(JSON.stringify(obj))
 }
-
-export {
-  scanImageResources,
-  convertToRelativePath,
-  convertToAbsolutePath,
-  batchConvertToRelative,
-  findImageAtPosition
-} from './assetScanner'
