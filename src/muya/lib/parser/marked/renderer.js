@@ -1,6 +1,6 @@
 import defaultOptions from './options'
 import { cleanUrl, escape } from './utils'
-import { getImageInfo } from '../../utils'
+import { getImageSrcForExport } from '../../utils'
 
 /**
  * Renderer
@@ -202,8 +202,7 @@ Renderer.prototype.image = function(href, title, text) {
     return text
   }
 
-  const result = getImageInfo(href)
-  href = result.src.replace(/\\/g, '/')
+  href = getImageSrcForExport(href)
 
   href = cleanUrl(this.options.sanitize, this.options.baseUrl, href)
   if (href === null) {

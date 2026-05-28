@@ -1,59 +1,17 @@
-import { URL_REG, DATA_URL_REG, IMAGE_EXT_REG } from '../config'
-import path from 'pathe'
+import {
+  isExternalUrl,
+  isDataUrl,
+  resolveImageSrc,
+  resolveRelativeToAbsolute
+} from './imagePath'
+import {
+  isAbsolutePath,
+  fileUrlToPath,
+  convertToRelative,
+  toUnixPath
+} from '../../../common/pathUtils'
 
 const IMAGE_SYNTAX_REG = /!\[([^\]]*)\]\(([^)\s]+)(?:\s+["']([^"']*)["'])?\)/g
-
-const isAbsolutePath = (src) => {
-  return /^(?:\/|\\\\|[a-zA-Z]:\\|[a-zA-Z]:\/)/.test(src)
-}
-
-const isExternalUrl = (src) => {
-  return URL_REG.test(src) || /^https?:\/\//i.test(src)
-}
-
-const isDataUrl = (src) => {
-  return DATA_URL_REG.test(src)
-}
-
-const resolveImageSrc = (src, baseUrl = window.DIRNAME) => {
-  const imageExtension = IMAGE_EXT_REG.test(src)
-  const isUrl = URL_REG.test(src) || (imageExtension && /^file:\/\/.+/.test(src))
-
-  if (imageExtension) {
-    const isAbsoluteLocal = /^(?:\/|\\\\|[a-zA-Z]:\\|[a-zA-Z]:\/)/.test(src)
-
-    if (isUrl || (!isAbsoluteLocal && !baseUrl)) {
-      return {
-        isUnknownType: false,
-        src
-      }
-    }
-
-    return {
-      isUnknownType: false,
-      src: 'file://' + path.resolve(baseUrl, src)
-    }
-  }
-
-  if (isUrl && !imageExtension) {
-    return {
-      isUnknownType: true,
-      src
-    }
-  }
-
-  if (DATA_URL_REG.test(src)) {
-    return {
-      isUnknownType: false,
-      src
-    }
-  }
-
-  return {
-    isUnknownType: false,
-    src: ''
-  }
-}
 
 const extractImagesFromMarkdown = (markdown, baseDir) => {
   const images = []
@@ -85,7 +43,7 @@ const extractImagesFromMarkdown = (markdown, baseDir) => {
       category = 'missing'
     }
 
-    const absolutePath = resolvedSrc.replace(/^file:\/\/\/?/, '/')
+    const absolutePath = fileUrlToPath(resolvedSrc)
 
     images.push({
       id: `img_${line}_${column}_${src.length}`,
@@ -119,7 +77,7 @@ export const scanImageResources = (markdown, options = {}) => {
 
   referencedImages.forEach((img) => {
     if (img.category !== 'external' && img.category !== 'data') {
-      const normalizedPath = img.absolutePath.replace(/\\/g, '/')
+      const normalizedPath = toUnixPath(img.absolutePath)
       usedImagePaths.add(normalizedPath)
 
       if (fileExistenceMap[normalizedPath] === false) {
@@ -144,15 +102,11 @@ export const scanImageResources = (markdown, options = {}) => {
 }
 
 export const convertToRelativePath = (absolutePath, baseDir) => {
-  const cleanAbs = absolutePath.replace(/^file:\/\/\/?/, '/')
-  const cleanBase = baseDir.replace(/^file:\/\/\/?/, '/')
-
-  return './' + path.relative(cleanBase, cleanAbs).replace(/\\/g, '/')
+  return convertToRelative(absolutePath, baseDir)
 }
 
 export const convertToAbsolutePath = (relativePath, baseDir) => {
-  const cleanBase = baseDir.replace(/^file:\/\/\/?/, '/')
-  return path.resolve(cleanBase, relativePath)
+  return resolveRelativeToAbsolute(relativePath, baseDir)
 }
 
 export const batchConvertToRelative = (images, baseDir) => {

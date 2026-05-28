@@ -1,5 +1,6 @@
 import { CLASS_OR_ID } from '../../../config'
 import { getImageInfo } from '../../../utils'
+import { encodePathForMarkdown } from '../../../../../common/pathUtils'
 import ImageIcon from '../../../assets/pngicon/image/2.png'
 import ImageFailIcon from '../../../assets/pngicon/image_fail/2.png'
 import DeleteIcon from '../../../assets/pngicon/delete/2.png'
@@ -43,12 +44,11 @@ export default function image(h, cursor, block, token, outerClass) {
   let id
   let isSuccess
   let domsrc
-  let { src } = imageInfo
+  let src = encodePathForMarkdown(imageInfo.src)
   const alt = token.attrs.alt
   const title = token.attrs.title
   const width = token.attrs.width
   const height = token.attrs.height
-  src = src.replace(/ /g, '%20') // Automatically replaces spaces with %20 to avoid parsing errors when exporting.
 
   if (src) {
     ;({ id, isSuccess, domsrc } = this.loadImageAsync(imageInfo, token.attrs))
