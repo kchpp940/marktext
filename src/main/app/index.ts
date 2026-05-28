@@ -20,6 +20,7 @@ import EditorWindow from '../windows/editor'
 import SettingWindow from '../windows/setting'
 import { setLanguage } from '../i18n'
 import { getNativeThemeSource, isDarkApplicationTheme } from './nativeTheme'
+import { ExportPresetStore, ExportPresetIpc } from '../exportPreset'
 import type Accessor from './accessor'
 
 interface CliArgs {
@@ -40,6 +41,8 @@ class App {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   private _windowManager: any
   private _themeListenerRegistered: boolean
+  private _exportPresetStore: ExportPresetStore | null
+  private _exportPresetIpc: ExportPresetIpc | null
 
   /**
    * @param accessor The application accessor for application instances.
@@ -59,6 +62,8 @@ class App {
     this._listenForIpcMain()
     // Initialize theme listener
     this._themeListenerRegistered = false
+    this._exportPresetStore = null
+    this._exportPresetIpc = null
   }
 
   /**
@@ -222,6 +227,8 @@ class App {
   ready = (): void => {
     const { _args: args, _openFilesCache } = this
     const { preferences, editorBufferStore } = this._accessor
+
+    this._initializeExportPresetStore()
 
     // Initialize language settings
     const {
@@ -833,6 +840,44 @@ class App {
     ipcMain.handle('mt::fs-trash-item', async(_event, fullPath: string) => {
       return shell.trashItem(fullPath)
     })
+
+    ipcMain.on('mt::export-pdf', () => {
+      this._handleExportWithPreset('pdf')
+    })
+
+    ipcMain.on('mt::export-html', () => {
+      this._handleExportWithPreset('html')
+    })
+
+    ipcMain.on('mt::export-preset-manager', () => {
+      this._openSettingsWindow('export-presets')
+    })
+  }
+
+  private _handleExportWithPreset(exportType: 'pdf' | 'html'): void {
+    const activeWindow = this._windowManager.getActiveWindow()
+    if (!activeWindow) return
+
+    const preset = this._exportPresetStore?.getActivePresetForType(exportType) || null
+
+    activeWindow.win.browserWindow.webContents.send(
+      'mt::do-export',
+      exportType,
+      preset
+    )
+
+    log.info(`Export ${exportType} requested with preset: ${preset?.name || 'default'}`)
+  }
+
+  private _initializeExportPresetStore(): void {
+    try {
+      const userDataPath = app.getPath('userData')
+      this._exportPresetStore = new ExportPresetStore(userDataPath)
+      this._exportPresetIpc = new ExportPresetIpc(this._exportPresetStore)
+      log.info('Export preset store initialized')
+    } catch (err) {
+      log.error('Failed to initialize export preset store:', err)
+    }
   }
 }
 

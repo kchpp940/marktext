@@ -30,7 +30,11 @@ const keybindingsDarwin: Map<string, string> = new Map([
   ['window.minimize', 'Cmd+M'],
   ['window.toggle-devtools', 'Cmd+Alt+I'],
 
-  ['settings.open', 'Cmd+,']
+  ['settings.open', 'Cmd+,'],
+
+  ['file.export-pdf', 'Cmd+Shift+E'],
+  ['file.export-html', 'Cmd+Alt+E'],
+  ['file.export-preset-manager', '']
 ])
 
 export default keybindingsDarwin

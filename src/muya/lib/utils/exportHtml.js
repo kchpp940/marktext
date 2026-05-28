@@ -19,16 +19,48 @@ export const getSanitizeHtml = (markdown, options) => {
 
 const DIAGRAM_TYPE = ['mermaid', 'flowchart', 'sequence', 'plantuml', 'vega-lite']
 
+const HIGHLIGHT_STYLE_MAP = {
+  'prism': () => import('prismjs/themes/prism.css?inline').then(m => m.default),
+  'prism-okaidia': () => import('prismjs/themes/prism-okaidia.css?inline').then(m => m.default),
+  'prism-solarizedlight': () => import('prismjs/themes/prism-solarizedlight.css?inline').then(m => m.default),
+  'prism-tomorrow': () => import('prismjs/themes/prism-tomorrow.css?inline').then(m => m.default),
+  'prism-twilight': () => import('prismjs/themes/prism-twilight.css?inline').then(m => m.default),
+  'prism-coy': () => import('prismjs/themes/prism-coy.css?inline').then(m => m.default),
+  'prism-dark': () => import('prismjs/themes/prism-dark.css?inline').then(m => m.default),
+  'prism-funky': () => import('prismjs/themes/prism-funky.css?inline').then(m => m.default)
+}
+
+const resolveHighlightCss = async (styleName) => {
+  const key = styleName || 'prism'
+  const loader = HIGHLIGHT_STYLE_MAP[key]
+  if (loader) {
+    try {
+      return await loader()
+    } catch {
+      return highlightCss
+    }
+  }
+  return highlightCss
+}
+
 class ExportHtml {
   constructor(markdown, muya) {
     this.markdown = markdown
     this.muya = muya
     this.exportContainer = null
     this.mathRendererCalled = false
+    this._preset = null
+  }
+
+  setPreset(preset) {
+    this._preset = preset
   }
 
   async renderMermaid() {
+    const presetMermaidTheme = this._preset ? this._preset.mermaidTheme : 'default'
+    const shouldRender = !this._preset || this._preset.renderMermaid !== false
     const codes = this.exportContainer.querySelectorAll('code.language-mermaid')
+    if (!shouldRender || codes.length === 0) return
     for (const code of codes) {
       const preEle = code.parentNode
       const mermaidContainer = document.createElement('div')
@@ -41,10 +73,9 @@ class ExportHtml {
       preEle.replaceWith(mermaidContainer)
     }
     const mermaid = await loadRenderer('mermaid')
-    // We only export light theme, so set mermaid theme to `default`, in the future, we can choose whick theme to export.
     mermaid.initialize({
       securityLevel: 'strict',
-      theme: 'default'
+      theme: presetMermaidTheme
     })
     mermaid.init(undefined, this.exportContainer.querySelectorAll('div.mermaid'))
     if (this.muya) {
@@ -115,6 +146,11 @@ class ExportHtml {
   }
 
   mathRenderer = (math, displayMode) => {
+    if (this._preset && this._preset.renderKatex === false) {
+      return displayMode
+        ? `<pre class="multiple-math">\n${math}</pre>\n`
+        : `<span class="inline-math">${math}</span>`
+    }
     this.mathRendererCalled = true
 
     try {
@@ -205,16 +241,48 @@ class ExportHtml {
    * @param {*} options Document options
    */
   async generate(options) {
-    const { printOptimization } = options
+    const preset = this._preset
+    const baseOptions = options || {}
 
-    // WORKAROUND: Hide Prism.js style when exporting or printing. Otherwise the background color is white in the dark theme.
-    const highlightCssStyle = printOptimization ? `@media print { ${highlightCss} }` : highlightCss
-    const html = this._prepareHtml(await this.renderHtml(options.toc), options)
+    const printOptimization = preset
+      ? (preset.printOptimization !== undefined ? preset.printOptimization : baseOptions.printOptimization)
+      : baseOptions.printOptimization
+
+    const headerFooterStyled = preset
+      ? (preset.headerFooterStyled !== undefined ? preset.headerFooterStyled : baseOptions.headerFooterStyled)
+      : baseOptions.headerFooterStyled
+
+    const extraCss = preset
+      ? (preset.extraCss ? `${baseOptions.extraCss || ''}\n${preset.extraCss}` : baseOptions.extraCss || '')
+      : (baseOptions.extraCss || '')
+
+    const highlightStyle = preset?.codeHighlightStyle || 'prism'
+    const pageMargin = preset?.pageMargin || { top: 25, right: 25, bottom: 25, left: 25 }
+
+    const resolvedOptions = {
+      ...baseOptions,
+      printOptimization,
+      headerFooterStyled,
+      extraCss,
+      header: preset?.headerFooterEnabled && preset.headerText
+        ? { type: 1, left: preset.headerText, center: '', right: '' }
+        : baseOptions.header,
+      footer: preset?.headerFooterEnabled && preset.footerText
+        ? { type: 1, left: preset.footerText, center: '', right: '' }
+        : baseOptions.footer
+    }
+
+    const resolvedHighlightCss = await resolveHighlightCss(highlightStyle)
+    const highlightCssStyle = printOptimization ? `@media print { ${resolvedHighlightCss} }` : resolvedHighlightCss
+    const html = this._prepareHtml(await this.renderHtml(resolvedOptions.toc), resolvedOptions)
     const katexCssStyle = this.mathRendererCalled ? katexCss : ''
     this.mathRendererCalled = false
 
-    // `extraCss` may changed in the mean time.
-    const { title, extraCss } = options
+    const { title } = resolvedOptions
+    const marginTop = `${pageMargin.top}mm`
+    const marginRight = `${pageMargin.right}mm`
+    const marginBottom = `${pageMargin.bottom}mm`
+    const marginLeft = `${pageMargin.left}mm`
     return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -237,12 +305,12 @@ class ExportHtml {
       min-width: 200px;
       max-width: 980px;
       margin: 0 auto;
-      padding: 45px;
+      padding: ${marginTop} ${marginRight} ${marginBottom} ${marginLeft};
     }
 
     @media not print {
       .markdown-body {
-        padding: 45px;
+        padding: ${marginTop} ${marginRight} ${marginBottom} ${marginLeft};
       }
 
       @media (max-width: 767px) {

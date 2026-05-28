@@ -30,7 +30,11 @@ const keybindingsWindows: Map<string, string> = new Map([
   ['window.minimize', 'Ctrl+M'],
   ['window.toggle-devtools', 'Ctrl+Shift+I'],
 
-  ['settings.open', 'Ctrl+,']
+  ['settings.open', 'Ctrl+,'],
+
+  ['file.export-pdf', 'Ctrl+Shift+E'],
+  ['file.export-html', 'Ctrl+Alt+E'],
+  ['file.export-preset-manager', '']
 ])
 
 export default keybindingsWindows
