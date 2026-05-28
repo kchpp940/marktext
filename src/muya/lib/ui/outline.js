@@ -200,12 +200,12 @@ class Outline {
   }
 
   bindEvents() {
-    const { eventCenter } = this.muya
+    const { eventCenter, modeTransitionManager } = this.muya
 
     eventCenter.subscribe('change', this.handleChange)
     eventCenter.subscribe('selectionChange', this.handleSelectionChange)
     eventCenter.subscribe('scroll', this.handleScroll)
-    eventCenter.subscribe('sourceCodeModeChange', this.handleModeChange)
+    this._unsubscribeModeChange = modeTransitionManager.on('modeChange', this.handleModeChange)
   }
 
   handleChange = (data) => {
@@ -231,8 +231,11 @@ class Outline {
   }
 
   handleModeChange = (data) => {
-    if (data.cursor && data.cursor.start) {
-      this.lastCursorKey = data.cursor.start.key || data.cursor.start.muyaIndex
+    const { snapshot, to } = data
+    const cursor = snapshot?.cursor
+
+    if (cursor && cursor.start) {
+      this.lastCursorKey = cursor.start.key || cursor.start.muyaIndex
       this.currentSlug = this.lastCursorKey
     }
 
@@ -508,7 +511,11 @@ class Outline {
     eventCenter.unsubscribe('change', this.handleChange)
     eventCenter.unsubscribe('selectionChange', this.handleSelectionChange)
     eventCenter.unsubscribe('scroll', this.handleScroll)
-    eventCenter.unsubscribe('sourceCodeModeChange', this.handleModeChange)
+    
+    if (this._unsubscribeModeChange) {
+      this._unsubscribeModeChange()
+      this._unsubscribeModeChange = null
+    }
     
     if (this.container && this.container.parentNode) {
       this.container.parentNode.removeChild(this.container)

@@ -6,6 +6,7 @@ import Keyboard from './eventHandler/keyboard'
 import DragDrop from './eventHandler/dragDrop'
 import Resize from './eventHandler/resize'
 import ClickEvent from './eventHandler/clickEvent'
+import ModeTransitionManager, { EditorMode } from './modeTransitionManager'
 import { CLASS_OR_ID, MUYA_DEFAULT_OPTION } from './config'
 import { wordCount, debounce, generateGithubSlug, scanImageResources, convertToRelativePath } from './utils'
 import ExportMarkdown from './utils/exportMarkdown'
@@ -16,6 +17,8 @@ import I18nCSS from './utils/i18nCSS'
 import Outline from './ui/outline'
 import { ipcRenderer } from 'electron'
 import './assets/styles/index.css'
+
+export { EditorMode }
 
 export const BLOCK_TYPES = {
   HEADING: 'heading',
@@ -64,6 +67,7 @@ class Muya {
     this.resize = new Resize(this)
     this.mouseEvent = new MouseEvent(this)
     this.i18nCSS = new I18nCSS(this.options.t)
+    this.modeTransitionManager = new ModeTransitionManager(this, this.options.modeTransitionOptions)
     this.init()
   }
 
@@ -350,7 +354,7 @@ class Muya {
     return toc.filter(item => includeTypes.includes(item.type))
   }
 
-  setSourceCodeMode(isSourceMode, cursor = null) {
+  _internalSetSourceCodeMode(isSourceMode, cursor = null) {
     this.isSourceCodeMode = isSourceMode
     
     if (cursor && cursor.start) {
@@ -361,6 +365,35 @@ class Muya {
       mode: isSourceMode ? 'source' : 'preview',
       cursor: cursor || this.getCursor()
     })
+  }
+
+  setSourceCodeMode(isSourceMode, options = {}) {
+    const targetMode = isSourceMode ? EditorMode.SOURCE : EditorMode.PREVIEW
+    return this.modeTransitionManager.switchToMode(targetMode, options)
+  }
+
+  toggleSourceCodeMode(options = {}) {
+    return this.modeTransitionManager.toggleMode(options)
+  }
+
+  isSourceCodeMode() {
+    return this.modeTransitionManager.isSourceMode()
+  }
+
+  getCurrentMode() {
+    return this.modeTransitionManager.getCurrentMode()
+  }
+
+  onModeChange(listener) {
+    return this.modeTransitionManager.on('modeChange', listener)
+  }
+
+  onBeforeModeChange(listener) {
+    return this.modeTransitionManager.on('beforeModeChange', listener)
+  }
+
+  onAfterModeChange(listener) {
+    return this.modeTransitionManager.on('afterModeChange', listener)
   }
 
   setHistory(history) {
@@ -378,7 +411,7 @@ class Muya {
 
   exportHtml() {
     const { markdown } = this
-    return new ExportHtml(markdown, this).generate({ toc: '' })
+    return new ExportHtml(markdown, this).renderHtml()
   }
 
   getWordCount(markdown) {
@@ -822,6 +855,7 @@ class Muya {
     this.imagePathPicker?.destroy()
     this.assetPanel?.destroy()
     this.outline?.destroy()
+    this.modeTransitionManager?.destroy()
     this._mutationObserver?.disconnect()
     this._mutationObserver = null
     this.eventCenter.detachAllDomEvents()
