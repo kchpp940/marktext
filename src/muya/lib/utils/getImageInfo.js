@@ -3,29 +3,24 @@ import { findNearestParagraph, getOffsetOfParagraph } from '../selection/dom'
 import { tokenizer } from '../parser'
 
 export const getImageInfo = image => {
-  try {
-    const paragraph = findNearestParagraph(image)
-    const raw = image.getAttribute('data-raw')
-    const offset = getOffsetOfParagraph(image, paragraph)
-    const tokens = tokenizer(raw)
-    const token = tokens[0]
-    token.range = {
-      start: offset,
-      end: offset + raw.length
-    }
-    const imageContainer = image.querySelector('.ag-image-container')
-    const absoluteImagePath = imageContainer && imageContainer.firstChild
-      ? imageContainer.firstChild.currentSrc
-      : ''
-    return {
-      key: paragraph.id,
-      token,
-      imageId: image.id,
-      absoluteImagePath
-    }
-  } catch (error) {
-    console.error('[muya:image] Failed to get image info', error)
-    throw error
+  const paragraph = findNearestParagraph(image)
+  const raw = image.getAttribute('data-raw')
+  const offset = getOffsetOfParagraph(image, paragraph)
+  const tokens = tokenizer(raw)
+  const token = tokens[0]
+  token.range = {
+    start: offset,
+    end: offset + raw.length
+  }
+  const imageContainer = image.querySelector('.ag-image-container')
+  const absoluteImagePath = imageContainer && imageContainer.firstChild
+    ? imageContainer.firstChild.currentSrc
+    : ''
+  return {
+    key: paragraph.id,
+    token,
+    imageId: image.id,
+    absoluteImagePath
   }
 }
 

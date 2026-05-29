@@ -21,7 +21,6 @@ import SettingWindow from '../windows/setting'
 import { setLanguage } from '../i18n'
 import { getNativeThemeSource, isDarkApplicationTheme } from './nativeTheme'
 import type Accessor from './accessor'
-import diagnostics from '../diagnostics'
 
 interface CliArgs {
   _: string[]
@@ -54,8 +53,6 @@ class App {
     this._windowManager = this._accessor.windowManager
     // this.launchScreenshotWin = null // The window which call the screenshot.
     // this.shortcutCapture = null
-
-    diagnostics.setAccessor(accessor)
 
     // Initialize main process language
     this._initializeLanguage()
@@ -465,8 +462,6 @@ class App {
           this._openFilesToOpen()
         }, 100)
       }
-    } else {
-      diagnostics.warn('file', 'Invalid file path', { pathname })
     }
   }
 
@@ -482,40 +477,27 @@ class App {
     options: Partial<BrowserWindowConstructorOptions> = {},
     bufferStoreInfo: { id: string; filePath: string | null } | null = null
   ): EditorWindow {
-    try {
-      const editor = new EditorWindow(this._accessor)
-      if (rootDirectory) {
-        this._accessor.preferences.setItems({ lastOpenedFolder: rootDirectory })
-      }
-      editor.createWindow(rootDirectory, fileList, markdownList, options, bufferStoreInfo)
-      this._windowManager.add(editor)
-      if (this._windowManager.windowCount === 1) {
-        this._accessor.menu.setActiveWindow(editor.id)
-      }
-      return editor
-    } catch (error) {
-      diagnostics.error('window', 'Failed to create editor window', error as Error, {
-        rootDirectory,
-        fileCount: fileList.length
-      })
-      throw error
+    const editor = new EditorWindow(this._accessor)
+    if (rootDirectory) {
+      this._accessor.preferences.setItems({ lastOpenedFolder: rootDirectory })
     }
+    editor.createWindow(rootDirectory, fileList, markdownList, options, bufferStoreInfo)
+    this._windowManager.add(editor)
+    if (this._windowManager.windowCount === 1) {
+      this._accessor.menu.setActiveWindow(editor.id)
+    }
+    return editor
   }
 
   /**
    * Create a new setting window.
    */
   private _createSettingWindow(category?: string | null): void {
-    try {
-      const setting = new SettingWindow(this._accessor)
-      setting.createWindow(category ?? null)
-      this._windowManager.add(setting)
-      if (this._windowManager.windowCount === 1) {
-        this._accessor.menu.setActiveWindow(setting.id)
-      }
-    } catch (error) {
-      diagnostics.error('window', 'Failed to create setting window', error as Error, { category })
-      throw error
+    const setting = new SettingWindow(this._accessor)
+    setting.createWindow(category ?? null)
+    this._windowManager.add(setting)
+    if (this._windowManager.windowCount === 1) {
+      this._accessor.menu.setActiveWindow(setting.id)
     }
   }
 
@@ -692,7 +674,7 @@ class App {
         const screenshotFileName = await this.getScreenshotFileName()
         exec('screencapture -i -c', async(err) => {
           if (err) {
-            diagnostics.error('ipc', 'Screenshot capture failed', err as Error)
+            log.error(err)
             return
           }
           try {
@@ -701,7 +683,7 @@ class App {
             const bufferImage = image.toPNG()
             await fsPromises.writeFile(screenshotFileName, bufferImage)
           } catch (writeErr) {
-            diagnostics.error('ipc', 'Failed to save screenshot', writeErr as Error)
+            log.error(writeErr)
           }
           win.webContents.send('mt::screenshot-captured')
         })
@@ -721,18 +703,14 @@ class App {
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     ipcMain.on('app-open-file-by-id', (windowId: any, filePath: any) => {
-      try {
-        const openFilesInNewWindow = this._accessor.preferences.getItem('openFilesInNewWindow')
-        if (openFilesInNewWindow) {
-          this._createEditorWindow(null, [filePath as string])
-        } else {
-          const editor = this._windowManager.get(windowId as number)
-          if (editor) {
-            editor.openTab(filePath, {}, true)
-          }
+      const openFilesInNewWindow = this._accessor.preferences.getItem('openFilesInNewWindow')
+      if (openFilesInNewWindow) {
+        this._createEditorWindow(null, [filePath as string])
+      } else {
+        const editor = this._windowManager.get(windowId as number)
+        if (editor) {
+          editor.openTab(filePath, {}, true)
         }
-      } catch (error) {
-        diagnostics.error('file', 'Failed to open file by id', error as Error, { filePath })
       }
     })
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -854,19 +832,6 @@ class App {
 
     ipcMain.handle('mt::fs-trash-item', async(_event, fullPath: string) => {
       return shell.trashItem(fullPath)
-    })
-
-    ipcMain.on('diagnostics::log', (_event, entry) => {
-      diagnostics.addRendererLog(entry)
-    })
-
-    ipcMain.handle('diagnostics::export-package', async () => {
-      try {
-        const filePath = await diagnostics.exportPackage()
-        return { success: true, filePath }
-      } catch (error) {
-        return { success: false, error: (error as Error).message }
-      }
     })
   }
 }

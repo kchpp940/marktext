@@ -1468,36 +1468,31 @@ export const useEditorStore = defineStore('editor', {
     EXPORT({ type, content, pageOptions }: ExportPayload): void {
       if (this.currentFile === null) return
 
-      try {
-        let title = ''
-        const { listToc } = this
-        if (listToc && listToc.length > 0) {
-          let headerRef: TocItem | undefined = listToc[0]
-          const len = Math.min(listToc.length, 6)
-          for (let i = 1; i < len; ++i) {
-            if (headerRef?.lvl === 1) break
-            const header = listToc[i]
-            if (header && headerRef && (headerRef.lvl ?? 0) > (header.lvl ?? 0)) {
-              headerRef = header
-            }
+      let title = ''
+      const { listToc } = this
+      if (listToc && listToc.length > 0) {
+        let headerRef: TocItem | undefined = listToc[0]
+        const len = Math.min(listToc.length, 6)
+        for (let i = 1; i < len; ++i) {
+          if (headerRef?.lvl === 1) break
+          const header = listToc[i]
+          if (header && headerRef && (headerRef.lvl ?? 0) > (header.lvl ?? 0)) {
+            headerRef = header
           }
-          title = headerRef?.content ?? ''
         }
-
-        const { filename, pathname } = this.currentFile
-        window.electron.ipcRenderer.send('mt::response-export', {
-          type: type as ExportPayload['type'] as never,
-          title,
-          content: content ?? '',
-          filename,
-          pathname,
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          pageOptions: (pageOptions ?? {}) as any
-        })
-      } catch (error) {
-        console.error('[export] Failed to prepare export data', error, { type })
-        throw error
+        title = headerRef?.content ?? ''
       }
+
+      const { filename, pathname } = this.currentFile
+      window.electron.ipcRenderer.send('mt::response-export', {
+        type: type as ExportPayload['type'] as never,
+        title,
+        content: content ?? '',
+        filename,
+        pathname,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        pageOptions: (pageOptions ?? {}) as any
+      })
     },
 
     LINTEN_FOR_EXPORT_SUCCESS(): void {

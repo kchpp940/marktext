@@ -5,10 +5,11 @@
   "main": "./dist/electron/main.js",
   "scripts": {
     "check-style-resources": "node scripts/check-style-resources.js",
-    "prebuild": "npm run check-style-resources",
-    "predev": "npm run check-style-resources",
-    "prepack": "npm run check-style-resources",
-    "prepublishOnly": "npm run check-style-resources"
+    "check-path-aliases": "node scripts/check-path-aliases.js",
+    "prebuild": "npm run check-style-resources && npm run check-path-aliases",
+    "predev": "npm run check-style-resources && npm run check-path-aliases",
+    "prepack": "npm run check-style-resources && npm run check-path-aliases",
+    "prepublishOnly": "npm run check-style-resources && npm run check-path-aliases"
   },
   "repository": {
     "type": "git",
