@@ -105,6 +105,8 @@ import bus from '@/bus'
 import { DEFAULT_EDITOR_FONT_FAMILY } from '@/config'
 import notice from '@/services/notification'
 import Printer from '@/services/printService'
+import { StyleRegistry } from '@/services/styleRegistry'
+import { ExportStyleBuilder } from '@/services/exportStyleBuilder'
 import { SpellcheckerLanguageCommand } from '@/commands'
 import { SpellChecker } from '@/spellchecker'
 import { isOsx, animatedScrollTo } from '@/util'
@@ -916,7 +918,8 @@ const handleExport = async (options: unknown) => {
           title: htmlTitle || '',
           printOptimization: false,
           extraCss,
-          toc: htmlToc
+          toc: htmlToc,
+          buildStyleTags: ExportStyleBuilder.buildStyleTags.bind(ExportStyleBuilder)
         })
         editorStore.EXPORT({ type, content })
       } catch (err) {
@@ -931,7 +934,6 @@ const handleExport = async (options: unknown) => {
       break
     }
     case 'pdf': {
-      // NOTE: We need to set page size via Electron.
       try {
         const { pageSize, pageSizeWidth, pageSizeHeight, isLandscape } = opts
         const pageOptions = {
@@ -948,7 +950,8 @@ const handleExport = async (options: unknown) => {
           toc: htmlToc,
           header,
           footer,
-          headerFooterStyled
+          headerFooterStyled,
+          buildStyleTags: ExportStyleBuilder.buildStyleTags.bind(ExportStyleBuilder)
         })
         printer.renderMarkdown(html, true)
         editorStore.EXPORT({ type, pageOptions })
@@ -964,7 +967,6 @@ const handleExport = async (options: unknown) => {
       break
     }
     case 'print': {
-      // NOTE: Print doesn't support page size or orientation.
       try {
         const html = await editor.value.exportStyledHTML({
           title: '',
@@ -973,7 +975,8 @@ const handleExport = async (options: unknown) => {
           toc: htmlToc,
           header,
           footer,
-          headerFooterStyled
+          headerFooterStyled,
+          buildStyleTags: ExportStyleBuilder.buildStyleTags.bind(ExportStyleBuilder)
         })
         printer.renderMarkdown(html, true)
         editorStore.PRINT_RESPONSE()
@@ -1191,7 +1194,8 @@ onMounted(() => {
     imagePathPicker,
     clipboardFilePath: guessClipboardFilePath,
     imagePathAutoComplete,
-    t // Add the translation function
+    t,
+    styleProvider: StyleRegistry
   }
 
   if (/dark/i.test(theme.value)) {

@@ -1,15 +1,10 @@
 import marked from '../parser/marked'
-import Prism from 'prismjs'
+import prism, { loadedLanguages, transformAliasToOrigin } from '../../prism/'
 import katex from 'katex'
 import 'katex/dist/contrib/mhchem.min.js'
 import loadRenderer from '../renderers'
-import githubMarkdownCss from 'github-markdown-css/github-markdown.css?inline'
-import exportStyle from '../assets/styles/exportStyle.css?inline'
-import highlightCss from 'prismjs/themes/prism.css?inline'
-import katexCss from 'katex/dist/katex.css?inline'
-import footerHeaderCss from '../assets/styles/headerFooterStyle.css?inline'
 import { EXPORT_DOMPURIFY_CONFIG } from '../config'
-import { sanitize, unescapeHTML } from '../utils'
+import { sanitize, unescapeHTML, StyleRegistry } from '../utils'
 import { validEmoji } from '../ui/emojis'
 
 export const getSanitizeHtml = (markdown, options) => {
@@ -41,18 +36,12 @@ class ExportHtml {
       preEle.replaceWith(mermaidContainer)
     }
     const mermaid = await loadRenderer('mermaid')
-    // We only export light theme, so set mermaid theme to `default`, in the future, we can choose whick theme to export.
+    const mermaidTheme = this.muya?.options?.mermaidTheme || 'default'
     mermaid.initialize({
       securityLevel: 'strict',
-      theme: 'default'
+      theme: mermaidTheme
     })
     mermaid.init(undefined, this.exportContainer.querySelectorAll('div.mermaid'))
-    if (this.muya) {
-      mermaid.initialize({
-        securityLevel: 'strict',
-        theme: this.muya.options.mermaidTheme
-      })
-    }
   }
 
   async renderDiagram() {
@@ -91,7 +80,7 @@ class ExportHtml {
           actions: false,
           tooltip: false,
           renderer: 'svg',
-          theme: 'latimes' // only render light theme
+          theme: 'latimes'
         })
       }
       try {
@@ -128,7 +117,6 @@ class ExportHtml {
     }
   }
 
-  // render pure html by marked
   async renderHtml(toc) {
     this.mathRendererCalled = false
     let html = marked(this.markdown, {
@@ -138,7 +126,6 @@ class ExportHtml {
         ? this.muya.options.isGitlabCompatibilityEnabled
         : false,
       highlight(code, lang) {
-        // Language may be undefined (GH#591)
         if (!lang) {
           return code
         }
@@ -147,12 +134,15 @@ class ExportHtml {
           return code
         }
 
-        const grammar = Prism.languages[lang]
-        if (!grammar) {
-          console.warn(`Unable to find grammar for "${lang}".`)
+        const transformedLang = transformAliasToOrigin([lang])[0]
+        if (!transformedLang || !loadedLanguages.has(transformedLang)) {
           return code
         }
-        return Prism.highlight(code, grammar, lang)
+        const grammar = prism.languages[transformedLang]
+        if (!grammar) {
+          return code
+        }
+        return prism.highlight(code, grammar, transformedLang)
       },
       emojiRenderer(emoji) {
         const validate = validEmoji(emoji)
@@ -178,13 +168,11 @@ class ExportHtml {
     exportContainer.innerHTML = html
     document.body.appendChild(exportContainer)
 
-    // render only render the light theme of mermaid and diragram...
     await this.renderMermaid()
     await this.renderDiagram()
     let result = exportContainer.innerHTML
     exportContainer.remove()
 
-    // hack to add arrow marker to output html
     const pathes = document.querySelectorAll('path[id^=raphael-marker-]')
     const def = '<defs style="-webkit-tap-highlight-color: rgba(0, 0, 0, 0);">'
     result = result.replace(def, () => {
@@ -199,102 +187,55 @@ class ExportHtml {
     return result
   }
 
-  /**
-   * Get HTML with style
-   *
-   * @param {*} options Document options
-   */
   async generate(options) {
-    const { printOptimization } = options
+    const { printOptimization, buildStyleTags } = options
 
-    // WORKAROUND: Hide Prism.js style when exporting or printing. Otherwise the background color is white in the dark theme.
-    const highlightCssStyle = printOptimization ? `@media print { ${highlightCss} }` : highlightCss
     const html = this._prepareHtml(await this.renderHtml(options.toc), options)
-    const katexCssStyle = this.mathRendererCalled ? katexCss : ''
+    const includeKatex = this.mathRendererCalled
     this.mathRendererCalled = false
 
-    // `extraCss` may changed in the mean time.
     const { title, extraCss } = options
+
+    if (typeof buildStyleTags === 'function') {
+      const styleTags = await buildStyleTags({
+        printOptimization,
+        includeKatex,
+        includePrism: true,
+        extraCss: extraCss || ''
+      })
+
+      return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>${sanitize(title, EXPORT_DOMPURIFY_CONFIG, true)}</title>
+  ${styleTags}
+</head>
+<body>
+  ${html}
+</body>
+</html>`
+    }
+
+    const githubMarkdownCss = StyleRegistry.getGithubMarkdownCss()
+    const prismCss = StyleRegistry.getPrismCss()
+    const katexCss = StyleRegistry.getKatexCss()
+    const exportCss = StyleRegistry.getExportCss()
+    const highlightCssStyle = printOptimization ? `@media print { ${prismCss} }` : prismCss
+    const katexCssStyle = includeKatex ? katexCss : ''
+
     return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${sanitize(title, EXPORT_DOMPURIFY_CONFIG, true)}</title>
-  <style>
-  ${githubMarkdownCss}
-  </style>
-  <style>
-  ${highlightCssStyle}
-  </style>
-  <style>
-  ${katexCssStyle}
-  </style>
-  <style>
-    .markdown-body {
-      font-family: -apple-system,Segoe UI,Helvetica,Arial,sans-serif,Apple Color Emoji,Segoe UI Emoji;
-      box-sizing: border-box;
-      min-width: 200px;
-      max-width: 980px;
-      margin: 0 auto;
-      padding: 45px;
-    }
-
-    @media not print {
-      .markdown-body {
-        padding: 45px;
-      }
-
-      @media (max-width: 767px) {
-        .markdown-body {
-          padding: 15px;
-        }
-      }
-    }
-
-    .hf-container {
-      color: #24292e;
-      line-height: 1.3;
-    }
-
-    .markdown-body .highlight pre,
-    .markdown-body pre {
-      white-space: pre-wrap;
-    }
-    .markdown-body table {
-      display: table;
-    }
-    .markdown-body img[data-align="center"] {
-      display: block;
-      margin: 0 auto;
-    }
-    .markdown-body img[data-align="right"] {
-      display: block;
-      margin: 0 0 0 auto;
-    }
-    .markdown-body li.task-list-item {
-      list-style-type: none;
-    }
-    .markdown-body li > [type=checkbox] {
-      margin: 0 0 0 -1.3em;
-    }
-    .markdown-body input[type="checkbox"] ~ p {
-      margin-top: 0;
-      display: inline-block;
-    }
-    .markdown-body ol ol,
-    .markdown-body ul ol {
-      list-style-type: decimal;
-    }
-    .markdown-body ol ol ol,
-    .markdown-body ol ul ol,
-    .markdown-body ul ol ol,
-    .markdown-body ul ul ol {
-      list-style-type: decimal;
-    }
-  </style>
-  <style>${exportStyle}</style>
-  <style>${extraCss}</style>
+  <style>${githubMarkdownCss}</style>
+  <style>${highlightCssStyle}</style>
+  <style>${katexCssStyle}</style>
+  <style>${exportCss}</style>
+  <style>${extraCss || ''}</style>
 </head>
 <body>
   ${html}
@@ -302,12 +243,6 @@ class ExportHtml {
 </html>`
   }
 
-  /**
-   * @private
-   *
-   * @param {string} html The converted HTML text.
-   * @param {*} options The export options.
-   */
   _prepareHtml(html, options) {
     const { header, footer } = options
     const appendHeaderFooter = !!header || !!footer
@@ -315,6 +250,7 @@ class ExportHtml {
       return createMarkdownArticle(html)
     }
 
+    const footerHeaderCss = StyleRegistry.getFooterHeaderCss()
     if (!options.extraCss) {
       options.extraCss = footerHeaderCss
     } else {
@@ -336,7 +272,6 @@ class ExportHtml {
   }
 }
 
-// Variables and function to generate the header and footer.
 const HF_TABLE_START = '<table class="page-container">'
 const createTableBody = (html) => {
   return `<tbody><tr><td>
@@ -347,7 +282,6 @@ const createTableBody = (html) => {
 }
 const HF_TABLE_END = '</table>'
 
-/// The header at is shown at the top.
 const createTableHeader = (options) => {
   const { header, headerFooterStyled } = options
   const { type, left, center, right } = header
@@ -362,14 +296,12 @@ const createTableHeader = (options) => {
 </th></tr></thead>`
 }
 
-/// Fake footer to reserve space.
 const HF_TABLE_FOOTER = `<tfoot class="page-footer-fake"><tr><td>
   <div class="hf-container">
     &nbsp;
   </div>
 </td></tr></tfoot>`
 
-/// The real footer at is shown at the bottom.
 const createRealFooter = (options) => {
   const { footer, headerFooterStyled } = options
   const { type, left, center, right } = footer
@@ -384,15 +316,12 @@ const createRealFooter = (options) => {
 </div>`
 }
 
-/// Generate the mardown article HTML.
 const createMarkdownArticle = (html) => {
   return `<article class="markdown-body">${html}</article>`
 }
 
-/// Return the class whether a header/footer should be styled.
 const getHeaderFooterStyledClass = (value) => {
   if (value === undefined) {
-    // Prefer theme settings.
     return ''
   }
   return !value ? ' simple' : ' styled'

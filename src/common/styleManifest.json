@@ -1,0 +1,124 @@
+{
+  "$schema": "./styleManifest.schema.json",
+  "version": "1.0.0",
+  "description": "MarkText 前端资源清单 - 所有 CSS/字体/导出资源的单一声明源",
+
+  "requiredStyles": {
+    "katex": {
+      "path": "katex/dist/katex.css",
+      "inline": true,
+      "usedIn": ["preview", "export"],
+      "description": "KaTeX 数学公式样式"
+    },
+    "prism": {
+      "path": "prismjs/themes/prism.css",
+      "inline": true,
+      "usedIn": ["preview", "export"],
+      "description": "Prism 代码高亮主题"
+    },
+    "github-markdown": {
+      "path": "github-markdown-css/github-markdown.css",
+      "inline": true,
+      "usedIn": ["export"],
+      "description": "GitHub Markdown 基础样式"
+    },
+    "export": {
+      "path": "muya/lib/assets/styles/exportStyle.css",
+      "inline": true,
+      "usedIn": ["export"],
+      "description": "MarkText 导出自定义样式"
+    },
+    "footer-header": {
+      "path": "muya/lib/assets/styles/headerFooterStyle.css",
+      "inline": true,
+      "usedIn": ["export"],
+      "description": "页眉页脚样式"
+    }
+  },
+
+  "fonts": {
+    "katex": {
+      "basePath": "katex/dist/fonts",
+      "files": [
+        "KaTeX_AMS-Regular.ttf",
+        "KaTeX_AMS-Regular.woff",
+        "KaTeX_AMS-Regular.woff2",
+        "KaTeX_Caligraphic-Bold.ttf",
+        "KaTeX_Caligraphic-Bold.woff",
+        "KaTeX_Caligraphic-Bold.woff2",
+        "KaTeX_Caligraphic-Regular.ttf",
+        "KaTeX_Caligraphic-Regular.woff",
+        "KaTeX_Caligraphic-Regular.woff2",
+        "KaTeX_Fraktur-Bold.ttf",
+        "KaTeX_Fraktur-Bold.woff",
+        "KaTeX_Fraktur-Bold.woff2",
+        "KaTeX_Fraktur-Regular.ttf",
+        "KaTeX_Fraktur-Regular.woff",
+        "KaTeX_Fraktur-Regular.woff2",
+        "KaTeX_Main-Bold.ttf",
+        "KaTeX_Main-Bold.woff",
+        "KaTeX_Main-Bold.woff2",
+        "KaTeX_Main-BoldItalic.ttf",
+        "KaTeX_Main-BoldItalic.woff",
+        "KaTeX_Main-BoldItalic.woff2",
+        "KaTeX_Main-Italic.ttf",
+        "KaTeX_Main-Italic.woff",
+        "KaTeX_Main-Italic.woff2",
+        "KaTeX_Main-Regular.ttf",
+        "KaTeX_Main-Regular.woff",
+        "KaTeX_Main-Regular.woff2",
+        "KaTeX_Math-BoldItalic.ttf",
+        "KaTeX_Math-BoldItalic.woff",
+        "KaTeX_Math-BoldItalic.woff2",
+        "KaTeX_Math-Italic.ttf",
+        "KaTeX_Math-Italic.woff",
+        "KaTeX_Math-Italic.woff2",
+        "KaTeX_SansSerif-Bold.ttf",
+        "KaTeX_SansSerif-Bold.woff",
+        "KaTeX_SansSerif-Bold.woff2",
+        "KaTeX_SansSerif-Italic.ttf",
+        "KaTeX_SansSerif-Italic.woff",
+        "KaTeX_SansSerif-Italic.woff2",
+        "KaTeX_SansSerif-Regular.ttf",
+        "KaTeX_SansSerif-Regular.woff",
+        "KaTeX_SansSerif-Regular.woff2",
+        "KaTeX_Script-Regular.ttf",
+        "KaTeX_Script-Regular.woff",
+        "KaTeX_Script-Regular.woff2",
+        "KaTeX_Size1-Regular.ttf",
+        "KaTeX_Size1-Regular.woff",
+        "KaTeX_Size1-Regular.woff2",
+        "KaTeX_Size2-Regular.ttf",
+        "KaTeX_Size2-Regular.woff",
+        "KaTeX_Size2-Regular.woff2",
+        "KaTeX_Size3-Regular.ttf",
+        "KaTeX_Size3-Regular.woff",
+        "KaTeX_Size3-Regular.woff2",
+        "KaTeX_Size4-Regular.ttf",
+        "KaTeX_Size4-Regular.woff",
+        "KaTeX_Size4-Regular.woff2",
+        "KaTeX_Typewriter-Regular.ttf",
+        "KaTeX_Typewriter-Regular.woff",
+        "KaTeX_Typewriter-Regular.woff2"
+      ],
+      "inlineInExport": true,
+      "description": "KaTeX 数学公式字体（导出时内联为 base64）"
+    }
+  },
+
+  "mermaidThemes": {
+    "default": { "description": "亮色主题" },
+    "dark": { "description": "暗色主题" },
+    "forest": { "description": "绿色主题" },
+    "neutral": { "description": "中性主题" }
+  },
+
+  "previewStyles": ["katex", "prism"],
+
+  "exportStyles": ["github-markdown", "prism", "katex", "export", "footer-header"],
+
+  "validation": {
+    "resolveFrom": "node_modules",
+    "failOnMissing": true
+  }
+}

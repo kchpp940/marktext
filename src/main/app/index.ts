@@ -21,8 +21,6 @@ import SettingWindow from '../windows/setting'
 import { setLanguage } from '../i18n'
 import { getNativeThemeSource, isDarkApplicationTheme } from './nativeTheme'
 import type Accessor from './accessor'
-import { registerSchemesAsPrivileged, registerProtocols } from '../protocol'
-import { initEnvironment } from '../env'
 
 interface CliArgs {
   _: string[]
@@ -53,9 +51,6 @@ class App {
     this._openFilesCache = []
     this._openFilesTimer = null
     this._windowManager = this._accessor.windowManager
-
-    initEnvironment()
-
     // this.launchScreenshotWin = null // The window which call the screenshot.
     // this.shortcutCapture = null
 
@@ -70,8 +65,6 @@ class App {
    * The entry point into the application.
    */
   init(): void {
-    registerSchemesAsPrivileged()
-
     // Enable these features to use `backdrop-filter` css rules!
     if (isOsx) {
       app.commandLine.appendSwitch('enable-experimental-web-platform-features', 'true')
@@ -229,8 +222,6 @@ class App {
   ready = (): void => {
     const { _args: args, _openFilesCache } = this
     const { preferences, editorBufferStore } = this._accessor
-
-    registerProtocols()
 
     // Initialize language settings
     const {

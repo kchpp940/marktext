@@ -7,7 +7,6 @@ import { electronLocalshortcut, isValidElectronAccelerator } from '@hfelix/elect
 import { isFile2 } from 'common/filesystem'
 import { KeybindingRegistry, isEqualAccelerator, type CommandDefinition } from 'common/keybinding'
 import { isLinux, isOsx } from '../config'
-import { getUserDataPath } from '../paths'
 import { getKeyboardInfo, keyboardLayoutMonitor, type KeyboardInfo } from '../keyboard'
 import keybindingsDarwin from './keybindingsDarwin'
 import keybindingsLinux from './keybindingsLinux'
@@ -28,7 +27,8 @@ class Keybindings {
   private _activeWindow: BrowserWindow | null = null
 
   constructor(appEnvironment: AppEnvironment) {
-    this.configPath = path.join(getUserDataPath(), 'keybindings.json')
+    const { userDataPath } = appEnvironment.paths
+    this.configPath = path.join(userDataPath, 'keybindings.json')
 
     this._registry = new KeybindingRegistry()
 

@@ -10,6 +10,8 @@ export {
   findImageAtPosition
 } from './assetScanner'
 
+export { default as StyleRegistry } from './styleRegistry'
+
 export const generateGithubSlug = (content) => {
   return content
     .toLowerCase()

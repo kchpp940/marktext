@@ -7,7 +7,7 @@ import DragDrop from './eventHandler/dragDrop'
 import Resize from './eventHandler/resize'
 import ClickEvent from './eventHandler/clickEvent'
 import { CLASS_OR_ID, MUYA_DEFAULT_OPTION } from './config'
-import { wordCount, debounce, generateGithubSlug, scanImageResources, convertToRelativePath } from './utils'
+import { wordCount, debounce, generateGithubSlug, scanImageResources, convertToRelativePath, StyleRegistry } from './utils'
 import ExportMarkdown from './utils/exportMarkdown'
 import ExportHtml from './utils/exportHtml'
 import ToolTip from './ui/tooltip'
@@ -49,6 +49,10 @@ class Muya {
     this._sessionWindowId = this.options.sessionWindowId || null
     this._sessionContentDebounce = null
     this._sessionScrollDebounce = null
+
+    if (this.options.styleProvider) {
+      StyleRegistry.setStyleProvider(this.options.styleProvider)
+    }
     // UI plugins
     if (Muya.plugins.length) {
       for (const { plugin: Plugin, options: opts } of Muya.plugins) {
@@ -78,6 +82,8 @@ class Muya {
     if (this.i18nCSS) {
       this.i18nCSS.updateCSSVariables()
     }
+
+    StyleRegistry.injectPreviewStyles()
 
     this.setMarkdown(markdown)
     this.setFocusMode(focusMode)
