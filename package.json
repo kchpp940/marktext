@@ -5,11 +5,14 @@
   "main": "./dist/electron/main.js",
   "scripts": {
     "check-style-resources": "node scripts/check-style-resources.js",
-    "check-path-aliases": "node scripts/check-path-aliases.js",
-    "prebuild": "npm run check-style-resources && npm run check-path-aliases",
-    "predev": "npm run check-style-resources && npm run check-path-aliases",
-    "prepack": "npm run check-style-resources && npm run check-path-aliases",
-    "prepublishOnly": "npm run check-style-resources && npm run check-path-aliases"
+    "preflight-check": "node scripts/preflight-check.js",
+    "preflight-prebuild": "node scripts/preflight-check.js --prebuild",
+    "preflight-deps": "node scripts/preflight-check.js --after-install",
+    "preflight-prepack": "node scripts/preflight-check.js --prepack",
+    "prebuild": "npm run preflight-prebuild",
+    "predev": "npm run check-style-resources",
+    "prepack": "npm run preflight-prepack",
+    "prepublishOnly": "npm run preflight-prepack"
   },
   "repository": {
     "type": "git",
