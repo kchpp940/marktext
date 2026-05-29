@@ -1,6 +1,46 @@
 import { ref } from 'vue'
 import { createPinia, defineStore } from 'pinia'
 
+const sendLogToMain = (level: string, category: string, message: string, data?: Record<string, unknown>, stack?: string) => {
+  try {
+    window.electron.ipcRenderer.send('diagnostics::log', {
+      level,
+      category,
+      message,
+      data,
+      stack,
+      source: 'renderer'
+    })
+  } catch (e) {
+    // Ignore send errors
+  }
+}
+
+window.onerror = (message, source, lineno, colno, error) => {
+  sendLogToMain('error', 'renderer', String(message), { source, lineno, colno }, error?.stack)
+  return false
+}
+
+window.onunhandledrejection = (event) => {
+  const reason = event.reason
+  const message = reason instanceof Error ? reason.message : String(reason)
+  const stack = reason instanceof Error ? reason.stack : undefined
+  sendLogToMain('error', 'renderer', `Unhandled promise rejection: ${message}`, undefined, stack)
+}
+
+const originalConsoleError = console.error
+const originalConsoleWarn = console.warn
+
+console.error = (...args: unknown[]) => {
+  sendLogToMain('error', 'renderer', String(args[0]), { args: args.slice(1) })
+  originalConsoleError.apply(console, args)
+}
+
+console.warn = (...args: unknown[]) => {
+  sendLogToMain('warn', 'renderer', String(args[0]), { args: args.slice(1) })
+  originalConsoleWarn.apply(console, args)
+}
+
 const pinia = createPinia()
 
 // Main store for global states.

@@ -924,6 +924,7 @@ const handleExport = async (options: unknown) => {
         editorStore.EXPORT({ type, content })
       } catch (err) {
         log.error('Failed to export document:', err)
+        console.error('[export] Failed to export styled HTML', err, { type: 'styledHtml' })
         notice.notify({
           title: t('editor.export.failed', { type: htmlTitle || 'html' }),
           type: 'error',
@@ -957,6 +958,7 @@ const handleExport = async (options: unknown) => {
         editorStore.EXPORT({ type, pageOptions })
       } catch (err) {
         log.error('Failed to export document:', err)
+        console.error('[export] Failed to export PDF', err, { type: 'pdf' })
         notice.notify({
           title: t('editor.export.failed', { type: 'PDF' }),
           type: 'error',
@@ -982,6 +984,7 @@ const handleExport = async (options: unknown) => {
         editorStore.PRINT_RESPONSE()
       } catch (err) {
         log.error('Failed to export document:', err)
+        console.error('[export] Failed to print document', err, { type: 'print' })
         notice.notify({
           title: t('editor.print.failed'),
           type: 'error',

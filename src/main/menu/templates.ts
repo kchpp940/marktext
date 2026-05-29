@@ -1,6 +1,7 @@
 import type { MenuItemConstructorOptions } from 'electron'
 import type { KeybindingRegistry, CommandDefinition } from 'common/keybinding'
 import { isOsx } from '../config'
+import diagnostics from '../diagnostics'
 
 export const buildMenuTemplate = (
   registry: KeybindingRegistry,
@@ -114,7 +115,21 @@ export const buildMenuTemplate = (
   template.push({
     label: 'Developer',
     submenu: [
-      getMenuItem('window.toggle-devtools') as MenuItemConstructorOptions
+      getMenuItem('window.toggle-devtools') as MenuItemConstructorOptions,
+      { type: 'separator' },
+      {
+        label: 'Export Diagnostic Package',
+        click: async () => {
+          await diagnostics.exportPackage()
+        }
+      },
+      {
+        label: 'Open Log Directory',
+        click: async () => {
+          const { shell } = await import('electron')
+          await shell.openPath(diagnostics.getLogDirectory())
+        }
+      }
     ].filter(Boolean) as MenuItemConstructorOptions[]
   })
 

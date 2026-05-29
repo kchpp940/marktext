@@ -188,23 +188,24 @@ class ExportHtml {
   }
 
   async generate(options) {
-    const { printOptimization, buildStyleTags } = options
+    try {
+      const { printOptimization, buildStyleTags } = options
 
-    const html = this._prepareHtml(await this.renderHtml(options.toc), options)
-    const includeKatex = this.mathRendererCalled
-    this.mathRendererCalled = false
+      const html = this._prepareHtml(await this.renderHtml(options.toc), options)
+      const includeKatex = this.mathRendererCalled
+      this.mathRendererCalled = false
 
-    const { title, extraCss } = options
+      const { title, extraCss } = options
 
-    if (typeof buildStyleTags === 'function') {
-      const styleTags = await buildStyleTags({
-        printOptimization,
-        includeKatex,
-        includePrism: true,
-        extraCss: extraCss || ''
-      })
+      if (typeof buildStyleTags === 'function') {
+        const styleTags = await buildStyleTags({
+          printOptimization,
+          includeKatex,
+          includePrism: true,
+          extraCss: extraCss || ''
+        })
 
-      return `<!DOCTYPE html>
+        return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
@@ -216,16 +217,16 @@ class ExportHtml {
   ${html}
 </body>
 </html>`
-    }
+      }
 
-    const githubMarkdownCss = StyleRegistry.getGithubMarkdownCss()
-    const prismCss = StyleRegistry.getPrismCss()
-    const katexCss = StyleRegistry.getKatexCss()
-    const exportCss = StyleRegistry.getExportCss()
-    const highlightCssStyle = printOptimization ? `@media print { ${prismCss} }` : prismCss
-    const katexCssStyle = includeKatex ? katexCss : ''
+      const githubMarkdownCss = StyleRegistry.getGithubMarkdownCss()
+      const prismCss = StyleRegistry.getPrismCss()
+      const katexCss = StyleRegistry.getKatexCss()
+      const exportCss = StyleRegistry.getExportCss()
+      const highlightCssStyle = printOptimization ? `@media print { ${prismCss} }` : prismCss
+      const katexCssStyle = includeKatex ? katexCss : ''
 
-    return `<!DOCTYPE html>
+      return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
@@ -241,6 +242,10 @@ class ExportHtml {
   ${html}
 </body>
 </html>`
+    } catch (error) {
+      console.error('[muya:export] HTML export failed', error)
+      throw error
+    }
   }
 
   _prepareHtml(html, options) {

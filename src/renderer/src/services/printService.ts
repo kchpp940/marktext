@@ -11,31 +11,38 @@ class MarkdownPrint {
    * @param renderStatic Render for static files like PDF documents
    */
   renderMarkdown(html: string, renderStatic?: boolean): void {
-    this.clearup()
-    const printContainer = document.createElement('article')
-    printContainer.classList.add('print-container')
-    this.container = printContainer
-    printContainer.innerHTML = html
+    try {
+      this.clearup()
+      const printContainer = document.createElement('article')
+      printContainer.classList.add('print-container')
+      this.container = printContainer
+      printContainer.innerHTML = html
 
-    // Fix images when rendering for static files like PDF (GH#678).
-    if (renderStatic) {
-      // Traverse through the DOM tree and fix all relative image sources.
-      const images = printContainer.getElementsByTagName('img')
-      for (const image of Array.from(images)) {
-        const rawSrc = image.getAttribute('src') ?? ''
-        image.src = getImageInfo(rawSrc).src
+      if (renderStatic) {
+        const images = printContainer.getElementsByTagName('img')
+        for (const image of Array.from(images)) {
+          const rawSrc = image.getAttribute('src') ?? ''
+          image.src = getImageInfo(rawSrc).src
+        }
       }
-    }
 
-    document.body.appendChild(printContainer)
+      document.body.appendChild(printContainer)
+    } catch (error) {
+      console.error('[print] Failed to render markdown for export', error)
+      throw error
+    }
   }
 
   /**
    * Remove the print container from the window.
    */
   clearup(): void {
-    if (this.container) {
-      this.container.remove()
+    try {
+      if (this.container) {
+        this.container.remove()
+      }
+    } catch (error) {
+      console.error('[print] Failed to cleanup print container', error)
     }
   }
 }
